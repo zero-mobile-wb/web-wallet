@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Bell, X, ArrowRight, CheckCircle2, AlertTriangle, Loader2, ChevronRight } from 'lucide-react'
+import { Bell, X, ArrowRight, CheckCircle2, AlertTriangle, ChevronRight } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -17,7 +17,7 @@ export default function NotificationSidebar({ open, onClose }: { open: boolean; 
   const { account, needsBitnobMigration, token } = useAuth()
   const navigate = useNavigate()
   const [notifications, setNotifications] = useState<NotificationItem[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
+  const [, setUnreadCount] = useState(0)
 
   useEffect(() => {
     // Build default notifications based on account state

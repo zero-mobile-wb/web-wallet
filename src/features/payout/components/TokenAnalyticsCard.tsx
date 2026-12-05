@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ArrowUp, ArrowDown, Activity, Coins } from 'lucide-react'
+import { ArrowUp, ArrowDown, Activity } from 'lucide-react'
 import { getTokenChart, getTokenInfo, mapMintToCoinGeckoId, getJupiterPriceByMint } from '../services'
 import type { SPLToken } from '../types'
 
@@ -107,7 +107,7 @@ export default function TokenAnalyticsCard({ token }: TokenAnalyticsCardProps) {
 
   const pd = priceData!
   const hasChange = pd.change24h != null
-  const isPositive = hasChange && pd.change24h >= 0
+  const isPositive = hasChange && (pd.change24h ?? 0) >= 0
   const changeColor = isPositive ? 'text-green-600' : 'text-red-600'
 
   const width = 200, height = 60
@@ -144,7 +144,7 @@ export default function TokenAnalyticsCard({ token }: TokenAnalyticsCardProps) {
           {hasChange ? (
             <div className="flex items-center gap-1 text-xs font-medium">
               {isPositive ? <ArrowUp size={12} strokeWidth={2} /> : <ArrowDown size={12} strokeWidth={2} />}
-              <span className={changeColor}>{isPositive ? '+' : ''}{pd.change24h.toFixed(2)}%</span>
+              <span className={changeColor}>{isPositive ? '+' : ''}{(pd.change24h ?? 0).toFixed(2)}%</span>
             </div>
           ) : (
             <span className="text-xs text-gray-400">No 24h data</span>

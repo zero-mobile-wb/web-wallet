@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { Wallet, CheckCircle2, Loader2, Coins, ChevronRight } from 'lucide-react'
+import { Wallet, CheckCircle2, Loader2, Coins } from 'lucide-react'
 import { useTokenBalances } from './hooks/useTokenBalances'
 import { useJupiterValidation } from './hooks/useJupiterValidation'
 import { usePayoutFlow } from './hooks/usePayoutFlow'

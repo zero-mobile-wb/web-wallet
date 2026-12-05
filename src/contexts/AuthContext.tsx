@@ -16,7 +16,7 @@ export interface ZerospendAccount {
     bank_name: string
     bank_code: string
   } | null
-  bitnobVirtualAccount: {
+  bitnobVirtualAccount?: {
     account_number: string
     bank_name: string
     bank_code: string
@@ -47,6 +47,8 @@ export interface AuthContextValue {
   forgotPasswordCheckOtp: (email: string, otp: string) => Promise<void>
   forgotPasswordReset: (email: string, otp: string, newPassword: string) => Promise<void>
   fetchProfile: (token: string) => Promise<ZerospendAccount | null>
+  refetchProfile: () => Promise<ZerospendAccount | null>
+  needsBitnobMigration: boolean
   logout: () => void
 }
 
