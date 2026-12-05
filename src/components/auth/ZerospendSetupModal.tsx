@@ -1,12 +1,54 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
-import { ArrowRight, CheckCircle2, Info, Loader2, Wallet, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Info, Loader2, Wallet, X, Eye, EyeOff } from 'lucide-react'
+import safeImg from '../../assets/safe.png'
 interface Props {
   onDone: () => void
   defaultEmail?: string
 }
 
 type Step = 'email' | 'otp' | 'success'
+
+const PW_INPUT =
+  'w-full px-4 py-3 pr-11 rounded-xl border border-border text-text placeholder:text-textLight focus:ring-2 focus:ring-primary focus:border-primary outline-none transition-all'
+const PW_LABEL = 'block text-xs font-semibold text-textLight uppercase tracking-wider mb-1.5'
+
+function PasswordField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label?: string
+  value: string
+  onChange: (v: string) => void
+  placeholder?: string
+}) {
+  const [show, setShow] = useState(false)
+  return (
+    <div>
+      {label && <label className={PW_LABEL}>{label}</label>}
+      <div className="relative">
+        <input
+          type={show ? 'text' : 'password'}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={PW_INPUT}
+          placeholder={placeholder}
+          required
+        />
+        <button
+          type="button"
+          onClick={() => setShow((s) => !s)}
+          aria-label={show ? 'Hide password' : 'Show password'}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-textLight hover:text-text transition-colors"
+        >
+          {show ? <EyeOff size={18} strokeWidth={2} /> : <Eye size={18} strokeWidth={2} />}
+        </button>
+      </div>
+    </div>
+  )
+}
 
 export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
   const {
@@ -29,17 +71,12 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [isMobile, setIsMobile] = useState<boolean | null>(null)
-  const [entered, setEntered] = useState(false)
 
   useEffect(() => {
     setIsMobile(window.innerWidth < 768)
     const onResize = () => setIsMobile(window.innerWidth < 768)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [])
-
-  useEffect(() => {
-    setEntered(true)
   }, [])
 
   const mobile = isMobile === true
@@ -171,11 +208,10 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
         <div
           className={`
-            w-full max-w-lg md:max-w-2xl mx-4 md:mx-0
-            ${mobile ? 'fixed bottom-0 left-0 right-0 h-[60vh] max-h-[60vh] mx-0 rounded-t-3xl border-t border-border' : 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2'}
-            bg-background rounded-3xl ${mobile ? '' : 'rounded-2xl'} border border-border shadow-2xl
-            transition-transform duration-300 ease-out ${mobile ? (entered ? 'translate-y-0' : 'translate-y-full') : 'translate-y-0'}
-            overflow-y-auto overscroll-behavior-contain
+            w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+            absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
+            bg-background rounded-2xl border border-border shadow-2xl
+           
           `}
           onClick={(e) => e.stopPropagation()}
         >
@@ -265,28 +301,18 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
                   Enter your new password for <strong className="text-black font-medium">{email}</strong>.
                 </p>
                 <form onSubmit={handleForgotReset} className="space-y-4">
-                  <div>
-                    <label className={labelCls}>New Password</label>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      className={inputCls}
-                      placeholder="New password (8+ chars)"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className={labelCls}>Confirm Password</label>
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className={inputCls}
-                      placeholder="Confirm new password"
-                      required
-                    />
-                  </div>
+                  <PasswordField
+                    label="New Password"
+                    value={newPassword}
+                    onChange={setNewPassword}
+                    placeholder="New password (8+ chars)"
+                  />
+                  <PasswordField
+                    label="Confirm Password"
+                    value={confirmPassword}
+                    onChange={setConfirmPassword}
+                    placeholder="Confirm new password"
+                  />
                   <button
                     type="submit"
                     disabled={loading}
@@ -314,11 +340,10 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
         <div
           className={`
-            w-full max-w-lg md:max-w-2xl mx-4 md:mx-0
-            ${mobile ? 'fixed bottom-0 left-0 right-0 h-[60vh] max-h-[60vh] mx-0 rounded-t-3xl border-t border-border' : 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2'}
-            bg-background rounded-3xl ${mobile ? '' : 'rounded-2xl'} border border-border shadow-2xl
-            transition-transform duration-300 ease-out ${mobile ? (entered ? 'translate-y-0' : 'translate-y-full') : 'translate-y-0'}
-            overflow-y-auto overscroll-behavior-contain
+            w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+            absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
+            bg-background rounded-2xl border border-border shadow-2xl
+           
           `}
           onClick={(e) => e.stopPropagation()}
         >
@@ -355,11 +380,10 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
       <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
       <div
         className={`
-          w-full max-w-lg md:max-w-2xl mx-4 md:mx-0
-          ${mobile ? 'fixed bottom-0 left-0 right-0 h-[60vh] max-h-[60vh] mx-0 rounded-t-3xl border-t border-border' : 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2'}
-          bg-background rounded-3xl ${mobile ? '' : 'rounded-2xl'} border border-border shadow-2xl
-          transition-transform duration-300 ease-out ${mobile ? (entered ? 'translate-y-0' : 'translate-y-full') : 'translate-y-0'}
-          overflow-y-auto overscroll-behavior-contain
+          w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+          absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
+          bg-background rounded-2xl border border-border shadow-2xl
+         
         `}
         onClick={(e) => e.stopPropagation()}
       >
@@ -391,17 +415,12 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
                     inputMode="numeric"
                   />
                 </div>
-                <div>
-                  <label className={labelCls}>Set Password</label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className={inputCls}
-                    placeholder="Create a password (8+ chars)"
-                    required
-                  />
-                </div>
+                <PasswordField
+                  label="Set Password"
+                  value={password}
+                  onChange={setPassword}
+                  placeholder="Create a password (8+ chars)"
+                />
                 <button type="submit" disabled={loading} className={primaryBtn}>
                   {loading ? (<Loader2 size={16} strokeWidth={2} />) : 'Verify & Continue'}
                 </button>
@@ -430,8 +449,14 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
                   : 'Log into your existing ZeroSpend account.'}
               </p>
 
+              <img
+                src={safeImg}
+                alt="Safe"
+                className={`hidden md:block mx-auto mb-6 object-contain ${mode === 'setup' ? 'w-64 h-64' : 'w-40 h-40'}`}
+              />
+
               <form onSubmit={submit} className="space-y-4">
-                <div className="flex items-center gap-2">
+                <div>
                   <input
                     type="email"
                     value={email}
@@ -440,27 +465,14 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
                     placeholder="Email address"
                     required
                   />
-                  <button
-                    type="button"
-                    onClick={() => setEmail(defaultEmail || '')}
-                    className="text-xs font-medium text-primary hover:text-primary/80 underline underline-offset-4"
-                    title="Use Privy email"
-                  >
-                    Use Privy email
-                  </button>
                 </div>
                 {mode === 'login' && (
-                  <div>
-                    <label className={labelCls}>Password</label>
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className={inputCls}
-                      placeholder="Enter your password"
-                      required
-                    />
-                  </div>
+                  <PasswordField
+                    label="Password"
+                    value={password}
+                    onChange={setPassword}
+                    placeholder="Enter your password"
+                  />
                 )}
                 <button type="submit" disabled={loading} className={primaryBtn}>
                   {loading ? (

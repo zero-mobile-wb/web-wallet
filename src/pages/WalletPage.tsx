@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
 import { env } from '../lib/env'
+import { Plus } from 'lucide-react'
 
 const RPC = env.rpcFastUrl
 
@@ -106,6 +107,7 @@ export default function WalletPage() {
   const address = privyAddress || account?.walletAddress || ''
 
   const [active, setActive] = useState<Action>('offramp')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [stepIndex, setStepIndex] = useState(0)
   const [statuses, setStatuses] = useState<StepStatus[]>([])
   const [summaries, setSummaries] = useState<Record<number, ReactNode>>({})
@@ -631,15 +633,15 @@ export default function WalletPage() {
 
   return (
     <main className="w-full px-6 py-6">
-      <div className="mb-6">
+      <div className="mb-3 lg:mb-6">
         <h1 className="text-2xl font-bold text-black mb-1">Actions</h1>
         <p className="text-sm text-gray-500">Send, buy and sell from your self-custody wallet</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* LEFT — square action buttons + space for more */}
-        <div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-6">
+        {/* LEFT — square action buttons (laptop only) */}
+        <div className="relative hidden lg:block">
+          <div className="hidden lg:grid grid-cols-4 gap-3 w-full">
             {ACTIONS.map((a) => (
               <button
                 key={a.id}
@@ -688,6 +690,33 @@ export default function WalletPage() {
           {msg && <p className={`text-xs mt-4 ${msg.ok ? 'text-green-600' : 'text-red-600'}`}>{msg.text}</p>}
         </div>
       </div>
+
+      {/* Floating circular action button (mobile only) */}
+      <button
+        type="button"
+        onClick={() => setMenuOpen((o) => !o)}
+        aria-label="More actions"
+        className="lg:hidden fixed right-6 bottom-6 z-40 w-14 h-14 rounded-full bg-green-800 text-white flex items-center justify-center shadow-lg hover:bg-green-900 transition-transform active:scale-95"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
+
+      {/* Overlay list — pans over content, does not affect layout (mobile only) */}
+      {menuOpen && (
+        <div className="lg:hidden fixed right-6 bottom-24 z-50 w-56 bg-white border border-gray-200 rounded-xl shadow-lg p-1">
+          {ACTIONS.map((a) => (
+            <button
+              key={a.id}
+              onClick={() => { resetFlow(a.id); setMenuOpen(false) }}
+              className={`block w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-gray-100 ${
+                active === a.id ? 'bg-gray-100 font-semibold' : ''
+              }`}
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
     </main>
   )
 }
