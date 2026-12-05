@@ -21,7 +21,9 @@ export interface ZerospendAccount {
     bank_name: string
     bank_code: string
     bitnobAccountId: string
+    created_at?: string
   } | null
+  bitnobCustomerId?: string
   virtualCards: any[]
   recipients: any[]
   twoFactor: {

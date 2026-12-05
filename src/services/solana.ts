@@ -88,36 +88,6 @@ const KNOWN_TOKENS: Record<string, TokenLogo> = {
 }
 
 export const solanaApi = {
-  // Fetch native SOL balance
-  getSolBalance: async (owner: string): Promise<TokenBalance | null> => {
-    if (!owner) return null
-    try {
-      const res = await fetch(RPC, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getBalance',
-          params: [owner, { commitment: 'confirmed' }],
-        }),
-      })
-      const data = await res.json()
-      const lamports = data?.result?.value
-      if (lamports == null) return null
-      return {
-        mint: '11111111111111111111111111111111',
-        symbol: 'SOL',
-        decimals: 9,
-        amount: lamports / 1e9,
-        uiAmountString: (lamports / 1e9).toFixed(9),
-      }
-    } catch (e) {
-      console.error('[Solana] Failed to fetch SOL balance:', e)
-      return null
-    }
-  },
-
   // Fetch ALL SPL token balances (Token program + Token-2022), not just USDC/USDT
   getTokenBalances: async (owner: string): Promise<TokenBalance[]> => {
     if (!owner) return []

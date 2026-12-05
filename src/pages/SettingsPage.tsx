@@ -18,7 +18,6 @@ import {
   Moon,
   Monitor,
   AlertTriangle,
-  ChevronRight,
   Loader2,
   Send,
 } from 'lucide-react'
@@ -206,12 +205,12 @@ export default function SettingsPage() {
       if (hasOldVA) {
         let twoFactorToken: string
         if (account?.twoFactor?.passkeySet) {
-          twoFactorToken = (await zerospendApi.authorize2FA(token, 'passkey')).twoFactorToken
+          twoFactorToken = (await zerospendApi.authorize2FA(token!, 'passkey')).twoFactorToken || ''
         } else {
           if (!pin) throw new Error('Enter your 4-digit PIN to confirm migration.')
-          twoFactorToken = (await zerospendApi.authorize2FA(token, 'pin', pin)).twoFactorToken
+          twoFactorToken = (await zerospendApi.authorize2FA(token!, 'pin', pin)).twoFactorToken || ''
         }
-        await zerospendApi.migrateVa(token, twoFactorToken, account?.virtualAccount?.account_number)
+        await zerospendApi.migrateVa(token!, twoFactorToken, account?.virtualAccount?.account_number || '')
       }
 
       setMigrationStage('done')
@@ -474,7 +473,7 @@ export default function SettingsPage() {
                         onChange={(e) => setBvn(e.target.value)}
                         placeholder="22200000000"
                         inputMode="numeric"
-                        maxLength="11"
+                        maxLength={11}
                       />
 
                       <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">Date of birth</label>

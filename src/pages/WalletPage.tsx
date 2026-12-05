@@ -124,7 +124,7 @@ export default function WalletPage() {
   const [bankCode, setBankCode] = useState('')
   const [bankSearch, setBankSearch] = useState('')
   const [bankModalOpen, setBankModalOpen] = useState(false)
-  const [narration, setNarration] = useState('')
+  const [, setNarration] = useState('')
   const [pin, setPin] = useState('')
   const [tradeAmount, setTradeAmount] = useState('')
   const [asset, setAsset] = useState<'USDC' | 'USDT'>('USDC')
@@ -279,10 +279,10 @@ export default function WalletPage() {
     setBusy(true); setMsg(null)
     try {
       setStatus(2, 'loading')
-      const { twoFactorToken: tf } = await zerospendApi.authorize2FA(token, 'pin', pin)
+      await zerospendApi.authorize2FA(token, 'pin', pin)
       setStatus(2, 'done')
       setStatus(3, 'loading')
-      const res = await zerospendApi.vaWithdraw(token, {
+      await zerospendApi.vaWithdraw(token, {
         amount: Number(ngnAmount), accountNumber, bankCode, beneficiaryName: accountName || 'Beneficiary',
       })
       setStatus(3, 'done')
