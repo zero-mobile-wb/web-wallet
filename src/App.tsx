@@ -1,0 +1,148 @@
+import { useState, type ReactNode } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { Menu, Bell } from 'lucide-react'
+import { PrivyProvider, usePrivyAuth } from './lib/privy.tsx'
+import { AuthProvider } from './contexts/AuthContext'
+import LoginPage from './pages/LoginPage'
+import Dashboard from './pages/Dashboard'
+import TokensPage from './pages/TokensPage'
+import WalletPage from './pages/WalletPage'
+import TransactionsPage from './pages/TransactionsPage'
+import SettingsPage from './pages/SettingsPage'
+import PayoutPage from './features/payout/PayoutPage'
+import Sidebar from './components/layout/Sidebar'
+import NotificationSidebar from './components/layout/NotificationSidebar'
+import SetupModal from './components/auth/ZerospendSetupModal'
+import './App.css'
+
+function FullScreenLoader() {
+  return (
+    <div className="min-h-screen bg-white flex items-center justify-center">
+      <div className="w-8 h-8 rounded-full border-4 border-gray-200 border-t-black animate-spin" />
+    </div>
+  )
+}
+
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { ready, authenticated } = usePrivyAuth()
+  if (!ready) return <FullScreenLoader />
+  if (!authenticated) return <Navigate to="/login" replace />
+  return <>{children}</>
+}
+
+function PublicRoute({ children }: { children: ReactNode }) {
+  const { ready, authenticated } = usePrivyAuth()
+  if (!ready) return <FullScreenLoader />
+  if (authenticated) return <Navigate to="/dashboard" replace />
+  return <>{children}</>
+}
+
+function DashboardLayout() {
+  const [collapsed, setCollapsed] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+
+  return (
+    <div className="min-h-screen bg-white text-black overflow-x-hidden">
+      <Sidebar
+        collapsed={collapsed}
+        onToggle={() => setCollapsed((c) => !c)}
+        mobileOpen={mobileOpen}
+        onMobileClose={() => setMobileOpen(false)}
+      />
+
+      {/* Mobile backdrop */}
+      {mobileOpen && (
+        <div
+          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+        />
+      )}
+
+      {/* Mobile top bar */}
+      <div className="md:hidden fixed top-0 inset-x-0 z-40 h-14 bg-white border-b border-gray-200 flex items-center px-3">
+        <button
+          onClick={() => setMobileOpen(true)}
+          aria-label="Open menu"
+          className="w-10 h-10 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-600"
+        >
+          <Menu size={20} />
+        </button>
+        <span className="ml-2 text-base font-bold tracking-tight text-black">Zero Wallet</span>
+        <div className="ml-auto">
+          <button
+            onClick={() => setNotifOpen(true)}
+            aria-label="Notifications"
+            className="w-10 h-10 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-600 relative"
+          >
+            <Bell size={20} />
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`transition-all duration-300 ease-in-out min-h-screen pt-14 md:pt-0 ${
+          collapsed ? 'md:ml-20' : 'md:ml-72'
+        }`}
+      >
+        {/* Desktop top bar with notification bell */}
+        <div className="md:flex md:items-center md:justify-between md:px-6 md:py-4 hidden">
+          <div className="flex items-center gap-3">
+            <h1 className="text-base font-bold text-black">Zero Wallet</h1>
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              onClick={() => setNotifOpen(true)}
+              aria-label="Notifications"
+              className="w-10 h-10 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-600 relative"
+            >
+              <Bell size={20} />
+            </button>
+          </div>
+        </div>
+
+        <Outlet
+          context={{
+            onOpenZerospendSetup: () => setSetupOpen(true),
+          }}
+        />
+      </div>
+      {setupOpen && (
+        <SetupModal onDone={() => setSetupOpen(false)} />
+      )}
+      {notifOpen && (
+        <NotificationSidebar open={notifOpen} onClose={() => setNotifOpen(false)} />
+      )}
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <PrivyProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
+            <Route
+              element={
+                <ProtectedRoute>
+                  <DashboardLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/tokens" element={<TokensPage />} />
+              <Route path="/wallet" element={<WalletPage />} />
+              <Route path="/transactions" element={<TransactionsPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/payout" element={<PayoutPage />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </PrivyProvider>
+  )
+}

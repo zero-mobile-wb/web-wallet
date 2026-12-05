@@ -1,0 +1,582 @@
+import { useState, type ReactNode, useEffect } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { usePrivy } from '@privy-io/react-auth'
+import {
+  User,
+  Wallet,
+  ShieldCheck,
+  KeyRound,
+  LogOut,
+  BadgeCheck,
+  Mail,
+  Copy,
+  Check,
+  CheckCircle2,
+  Palette,
+  Bell,
+  Sun,
+  Moon,
+  Monitor,
+  AlertTriangle,
+  ChevronRight,
+  Loader2,
+  Send,
+} from 'lucide-react'
+import { mapPrivyUser, usePrivyAuth } from '../lib/privy.tsx'
+import { env } from '../lib/env'
+import { useAuth } from '../contexts/AuthContext'
+import { zerospendApi } from '../services/zerospend'
+
+const inputCls =
+  'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-black focus:outline-none focus:ring-2 focus:ring-black/10'
+
+type Tab = 'account' | 'appearance' | 'notifications' | 'migration'
+
+function Badge({ tone, children }: { tone: 'green' | 'yellow' | 'gray'; children: ReactNode }) {
+  const cls =
+    tone === 'green'
+      ? 'bg-green-50 text-green-700 border-green-100'
+      : tone === 'yellow'
+      ? 'bg-yellow-50 text-yellow-700 border-yellow-100'
+      : 'bg-gray-100 text-gray-600 border-gray-100'
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${cls}`}>
+      {children}
+    </span>
+  )
+}
+
+function Row({ icon, label, value, mono }: { icon: ReactNode; label: string; value: ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-3 border-b border-gray-100 last:border-0">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className="text-gray-400 shrink-0">{icon}</span>
+        <span className="text-[11px] text-gray-500 uppercase tracking-wider shrink-0">{label}</span>
+      </div>
+      <div className={`text-sm text-black text-right truncate ${mono ? 'font-mono' : ''}`}>{value || '—'}</div>
+    </div>
+  )
+}
+
+function Card({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <section className="bg-white border border-gray-200 rounded-xl">
+      <header className="flex items-center gap-2 px-5 py-3.5 border-b border-gray-100">
+        <span className="text-gray-500">{icon}</span>
+        <h3 className="text-sm font-semibold text-black">{title}</h3>
+      </header>
+      <div className="px-5 py-2">{children}</div>
+    </section>
+  )
+}
+
+function Toggle({ on, onChange }: { on: boolean; onChange: () => void }) {
+  return (
+    <button
+      onClick={onChange}
+      className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${on ? 'bg-green-700' : 'bg-gray-200'}`}
+      aria-pressed={on}
+    >
+      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
+    </button>
+  )
+}
+
+export default function SettingsPage() {
+  const { user: realPrivyUser } = usePrivy()
+  const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
+  const { account, token, isAuthenticated, fetchProfile, refetchProfile, logout } = useAuth()
+  const { logout: privyLogout } = usePrivyAuth()
+  const navigate = useNavigate()
+
+  const [tab, setTab] = useState<Tab>('account')
+  const [searchParams] = useSearchParams()
+  const urlTab = searchParams.get('tab')
+
+  useEffect(() => {
+    if (urlTab && ['account', 'appearance', 'notifications', 'migration'].includes(urlTab)) {
+      setTab(urlTab as Tab)
+    }
+  }, [urlTab])
+
+  const [pin, setPin] = useState('')
+  const [otp, setOtp] = useState('')
+  const [stage, setStage] = useState<'idle' | 'otp' | 'done'>('idle')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+
+  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('light')
+  const [notif, setNotif] = useState({ transactions: true, email: true, product: false })
+
+  // Migration state
+  const [migrationStage, setMigrationStage] = useState<'idle' | 'kyc_form' | 'processing' | 'done'>('idle')
+  const [migrationBusy, setMigrationBusy] = useState(false)
+  const [bvn, setBvn] = useState('')
+  const [dob, setDob] = useState('')
+  const [phone, setPhone] = useState('')
+  const [fullName, setFullName] = useState('')
+  const [migrationMsg, setMigrationMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const copy = async (value: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(key)
+      setTimeout(() => setCopied(null), 1500)
+    } catch { /* ignore */ }
+  }
+
+  const startPin = async () => {
+    if (!token) return setMsg({ ok: false, text: 'Not authenticated.' })
+    if (!/^\d{4}$/.test(pin)) return setMsg({ ok: false, text: 'PIN must be 4 digits.' })
+    setBusy(true); setMsg(null)
+    try {
+      await zerospendApi.startPinSetup(token, pin)
+      setStage('otp')
+      setMsg({ ok: true, text: 'Verification code sent to your email.' })
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Failed to start PIN setup.' })
+    } finally { setBusy(false) }
+  }
+
+  const confirmPin = async () => {
+    if (!token) return
+    setBusy(true); setMsg(null)
+    try {
+      await zerospendApi.confirmPinSetup(token, otp)
+      await fetchProfile(token)
+      setStage('done')
+      setPin(''); setOtp('')
+      setMsg({ ok: true, text: 'PIN updated successfully.' })
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Invalid code.' })
+    } finally { setBusy(false) }
+  }
+
+  const handleLogout = () => {
+    privyLogout()
+    logout()
+    navigate('/login', { replace: true })
+  }
+
+  // ── VA Migration ──────────────────────────────────────────────
+  const hasOldVA = account?.virtualAccount?.account_number && !account?.bitnobVirtualAccount?.account_number
+  const hasBitnobVA = account?.bitnobVirtualAccount?.account_number
+
+  const startKYC = () => {
+    setMigrationStage('kyc_form')
+    setMigrationMsg(null)
+  }
+
+  const submitKYC = async () => {
+    if (!/^\d{11}$/.test(bvn)) return setMigrationMsg({ ok: false, text: 'BVN must be 11 digits.' })
+    if (!dob) return setMigrationMsg({ ok: false, text: 'Date of birth is required.' })
+    if (!/^(\+234|0)?[789][01]\d{8}$/.test(phone)) return setMigrationMsg({ ok: false, text: 'Valid Nigerian phone number required.' })
+    if (!fullName.trim()) return setMigrationMsg({ ok: false, text: 'Full name is required.' })
+
+    setMigrationBusy(true); setMigrationMsg(null)
+    try {
+      // 1. Create Bitnob customer
+      const custRes = await fetch(`${env.zerospendUrl}/api/zerospend/auth/customer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          email: privyUser?.email || account?.email,
+          first_name: fullName.trim().split(' ')[0],
+          last_name: fullName.trim().split(' ').slice(1).join(' ') || 'User',
+          phone_number: phone,
+          country: 'NGA',
+          bvn,
+          date_of_birth: dob,
+        }),
+      })
+      const custData = await custRes.json()
+      if (!custRes.ok) throw new Error(custData?.error || 'Customer creation failed')
+
+      // 2. Generate Bitnob VA
+      const vaRes = await fetch(`${env.zerospendUrl}/api/zerospend/auth/va`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bvn }),
+      })
+      const vaData = await vaRes.json()
+      if (!vaRes.ok) throw new Error(vaData?.error || 'VA creation failed')
+
+      // 3. Mark old VA for deletion (migration) — requires 2FA.
+      if (hasOldVA) {
+        let twoFactorToken: string
+        if (account?.twoFactor?.passkeySet) {
+          twoFactorToken = (await zerospendApi.authorize2FA(token, 'passkey')).twoFactorToken
+        } else {
+          if (!pin) throw new Error('Enter your 4-digit PIN to confirm migration.')
+          twoFactorToken = (await zerospendApi.authorize2FA(token, 'pin', pin)).twoFactorToken
+        }
+        await zerospendApi.migrateVa(token, twoFactorToken, account?.virtualAccount?.account_number)
+      }
+
+      setMigrationStage('done')
+      setMigrationMsg({ ok: true, text: 'Bitnob virtual account created and old VA migrated.' })
+      const refreshed = await refetchProfile()
+      if (!refreshed) {
+        setMigrationMsg({ ok: false, text: 'VA created but profile refresh failed. Please refresh the page.' })
+      }
+    } catch (e: any) {
+      setMigrationMsg({ ok: false, text: e?.message || 'Migration failed.' })
+    } finally {
+      setMigrationBusy(false)
+    }
+  }
+
+  const name = privyUser?.email?.split('@')[0] || 'User'
+  const initial = name.charAt(0).toUpperCase()
+
+  const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
+    { id: 'account', label: 'Account', icon: <User size={15} /> },
+    { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell size={15} /> },
+    { id: 'migration', label: 'VA Migration', icon: <Send size={15} /> },
+  ]
+
+  return (
+    <main className="w-full px-6 py-6">
+      <div className="w-full">
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold text-black mb-1">Settings</h1>
+          <p className="text-sm text-gray-500">Manage your accounts, identity and security</p>
+        </div>
+
+        {/* Banner */}
+        <div className="bg-white border border-gray-200 rounded-2xl p-5 flex items-center gap-4">
+          <div className="w-14 h-14 rounded-full bg-gray-100 border border-gray-200 text-gray-600 flex items-center justify-center text-lg font-bold shrink-0">
+            {initial}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold text-black truncate">{name}</p>
+            <p className="text-xs text-gray-500 truncate">{privyUser?.email || account?.email || '—'}</p>
+          </div>
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <Badge tone="gray"><User size={12} /> Privy</Badge>
+            {account?.verified ? (
+              <Badge tone="green"><BadgeCheck size={12} /> KYC verified</Badge>
+            ) : (
+              <Badge tone="yellow">KYC pending</Badge>
+            )}
+          </div>
+        </div>
+
+        {/* Master–detail */}
+        <div className="mt-6 flex flex-col lg:flex-row gap-6 items-start">
+          {/* Side navigation */}
+          <nav className="w-full lg:w-56 shrink-0 flex lg:flex-col gap-1 overflow-x-auto bg-white border border-gray-200 rounded-xl p-1.5">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
+                  tab === t.id
+                    ? 'bg-gray-100 text-black'
+                    : 'text-gray-500 hover:bg-gray-50 hover:text-black'
+                }`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Panel */}
+          <div className="flex-1 min-w-0 w-full space-y-6">
+            {tab === 'account' && (
+              <>
+                <Card title="Accounts" icon={<Wallet size={16} />}>
+                  <Row icon={<Mail size={15} />} label="Privy email" value={privyUser?.email} />
+                  <Row
+                    icon={<Wallet size={15} />}
+                    label="Wallet"
+                    mono
+                    value={
+                      privyUser?.walletAddress ? (
+                        <button onClick={() => copy(privyUser!.walletAddress!, 'wallet')} className="inline-flex items-center gap-1.5 hover:text-gray-600" title="Copy">
+                          <span className="truncate max-w-[160px]">{privyUser.walletAddress}</span>
+                          {copied === 'wallet' ? <Check size={13} /> : <Copy size={13} />}
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                  <Row icon={<Mail size={15} />} label="ZeroSpend" value={account?.email} />
+                  <Row icon={<Wallet size={15} />} label="NGN balance" value={account ? `₦${Number(account.balanceNGN || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'} />
+                  <Row icon={<Wallet size={15} />} label="Virtual account" mono value={account?.virtualAccount?.account_number} />
+                </Card>
+
+                <Card title="Security" icon={<ShieldCheck size={16} />}>
+                  <div className="py-3 border-b border-gray-100">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2.5">
+                        <KeyRound size={15} className="text-gray-400" />
+                        <span className="text-[11px] text-gray-500 uppercase tracking-wider">Transaction PIN</span>
+                      </div>
+                      {account?.twoFactor?.pinSet ? <Badge tone="green">Set</Badge> : <Badge tone="gray">Not set</Badge>}
+                    </div>
+                    {isAuthenticated && token ? (
+                      stage === 'idle' ? (
+                        <div className="max-w-[240px] mx-auto">
+                          <input className={inputCls} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="New 4-digit PIN" type="password" inputMode="numeric" />
+                          <button onClick={startPin} disabled={busy} className="w-full mt-3 bg-green-800 text-white py-2.5 rounded-lg text-sm font-medium hover:bg-green-900 disabled:opacity-60">
+                            {busy ? 'Sending…' : 'Update PIN'}
+                          </button>
+                        </div>
+                      ) : stage === 'otp' ? (
+                        <div className="max-w-[240px] mx-auto">
+                          <input className={inputCls} value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="6-digit code" inputMode="numeric" />
+                          <button onClick={confirmPin} disabled={busy} className="w-full mt-3 bg-green-800 text-white py-2.5 rounded-lg text-sm font-medium hover:bg-green-900 disabled:opacity-60">
+                            {busy ? 'Confirming…' : 'Confirm'}
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-green-600 py-2">PIN updated.</p>
+                      )
+                    ) : (
+                      <p className="text-xs text-gray-500 py-2">Set up ZeroSpend to manage your PIN.</p>
+                    )}
+                    {msg && <p className={`text-xs mt-2 ${msg.ok ? 'text-green-600' : 'text-red-600'}`}>{msg.text}</p>}
+                  </div>
+                  <div className="py-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <LogOut size={15} className="text-gray-400" />
+                        <span className="text-[11px] text-gray-500 uppercase tracking-wider">Session</span>
+                      </div>
+                      <button onClick={handleLogout} className="text-xs font-medium border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-50 text-black">Log out</button>
+                    </div>
+                  </div>
+                </Card>
+              </>
+            )}
+
+            {tab === 'appearance' && (
+              <Card title="Appearance" icon={<Palette size={16} />}>
+                <p className="text-xs text-gray-500 py-3">Choose how Zero Wallet looks on this device.</p>
+                <div className="grid grid-cols-3 gap-3 py-3">
+                  {([
+                    { id: 'light', label: 'Light', icon: <Sun size={18} /> },
+                    { id: 'dark', label: 'Dark', icon: <Moon size={18} /> },
+                    { id: 'system', label: 'System', icon: <Monitor size={18} /> },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setTheme(opt.id)}
+                      className={`rounded-xl border p-4 flex flex-col items-center gap-2 transition-all ${
+                        theme === opt.id ? 'border-gray-400 bg-gray-100 text-black' : 'border-gray-200 text-gray-600 hover:border-gray-400'
+                      }`}
+                    >
+                      {opt.icon}
+                      <span className="text-xs font-medium">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {tab === 'notifications' && (
+              <Card title="Notifications" icon={<Bell size={16} />}>
+                {([
+                  { key: 'transactions', title: 'Transaction alerts', desc: 'Get notified about sends and receives' },
+                  { key: 'email', title: 'Email updates', desc: 'Account and security emails' },
+                  { key: 'product', title: 'Product news', desc: 'New features and announcements' },
+                ] as const).map((n) => (
+                  <div key={n.key} className="flex items-center justify-between gap-3 py-3 border-b border-gray-100 last:border-0">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-black">{n.title}</p>
+                      <p className="text-xs text-gray-500">{n.desc}</p>
+                    </div>
+                    <Toggle on={notif[n.key]} onChange={() => setNotif((s) => ({ ...s, [n.key]: !s[n.key] }))} />
+                  </div>
+                ))}
+              </Card>
+            )}
+
+            {tab === 'migration' && (
+              <Card title="Virtual Account Migration" icon={<Send size={16} />}>
+                {migrationStage === 'idle' && (
+                  <>
+                    <p className="text-sm text-gray-500 mb-4">
+                      Move your NGN virtual account from Flutterwave to Bitnob. Bitnob handles deposit bookkeeping automatically — no manual transaction tracking needed.
+                    </p>
+
+                    {hasBitnobVA && (
+                      <div className="bg-green-50 border border-green-100 rounded-xl p-4 mb-4">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 size={16} className="text-green-600" />
+                          <span className="text-sm font-medium text-green-800">Migration complete</span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4 text-sm mb-2">
+                          <span className="text-gray-500">Account number</span>
+                          <span className="font-medium text-black truncate">{account?.bitnobVirtualAccount?.account_number}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 text-sm">
+                          <span className="text-gray-500">Bank</span>
+                          <span className="font-medium text-black">{account?.bitnobVirtualAccount?.bank_name || 'Bitnob'}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {hasOldVA && (
+                      <div className="bg-amber-50 border border-amber-100 rounded-xl p-4 mb-4">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle size={16} className="text-amber-600" />
+                          <span className="text-sm font-medium text-amber-800">Migration required</span>
+                        </div>
+                        <p className="text-xs text-amber-600 mt-1">
+                          Your old Flutterwave VA ({account?.virtualAccount?.account_number}) will be removed after migration.
+                        </p>
+                      </div>
+                    )}
+
+                    {!hasBitnobVA && (
+                      <button
+                        onClick={startKYC}
+                        className="w-full py-3.5 rounded-xl border border-gray-200 bg-white text-black font-medium hover:bg-gray-50 flex items-center justify-center gap-2"
+                      >
+                        <Loader2 size={16} className="animate-spin" />
+                        {hasOldVA ? 'Complete KYC & Migrate VA' : 'Complete KYC & Create Bitnob VA'}
+                      </button>
+                    )}
+
+                    {migrationMsg && (
+                      <p className={`text-xs mt-3 ${migrationMsg.ok ? 'text-green-600' : 'text-red-600'}`}>
+                        {migrationMsg.text}
+                      </p>
+                    )}
+                  </>
+                )}
+
+                {migrationStage === 'kyc_form' && (
+                  <div className="space-y-4">
+                    <p className="text-sm font-semibold text-black mb-2">Identity Verification (KYC)</p>
+                    <p className="text-xs text-gray-500 mb-4">
+                      Required to create your Bitnob virtual account. BVN, phone, and date of birth are verified with Bitnob.
+                    </p>
+
+                    <div className="space-y-3">
+                      <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">Full name</label>
+                      <input
+                        className={inputCls}
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. Joshua Sunday"
+                      />
+
+                      <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">BVN (11 digits)</label>
+                      <input
+                        className={inputCls}
+                        value={bvn}
+                        onChange={(e) => setBvn(e.target.value)}
+                        placeholder="22200000000"
+                        inputMode="numeric"
+                        maxLength="11"
+                      />
+
+                      <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">Date of birth</label>
+                      <input
+                        className={inputCls}
+                        type="date"
+                        value={dob}
+                        onChange={(e) => setDob(e.target.value)}
+                      />
+
+                      <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">Phone number</label>
+                      <input
+                        className={inputCls}
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="08123456789"
+                        inputMode="numeric"
+                      />
+
+                      {hasOldVA && !account?.twoFactor?.passkeySet && (
+                        <>
+                          <label className="text-[11px] text-gray-500 uppercase tracking-wider block mb-1">4-digit PIN (to confirm migration)</label>
+                          <input
+                            className={inputCls}
+                            value={pin}
+                            onChange={(e) => setPin(e.target.value)}
+                            placeholder="••••"
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={4}
+                          />
+                        </>
+                      )}
+                    </div>
+
+                    <button
+                      onClick={submitKYC}
+                      disabled={migrationBusy}
+                      className="w-full py-3.5 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900 disabled:opacity-60 flex items-center justify-center gap-2"
+                    >
+                      {migrationBusy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                      {migrationBusy ? 'Processing…' : hasOldVA ? 'Complete KYC & Migrate VA' : 'Complete KYC & Create VA'}
+                    </button>
+
+                    <button
+                      onClick={() => setMigrationStage('idle')}
+                      className="w-full py-3.5 rounded-xl border border-gray-200 bg-white text-gray-600 font-medium hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {migrationStage === 'processing' && (
+                  <div className="text-center py-8">
+                    <Loader2 size={32} className="mx-auto animate-spin text-green-600 mb-3" />
+                    <p className="text-sm text-gray-600">Creating Bitnob customer and VA…</p>
+                  </div>
+                )}
+
+                {migrationStage === 'done' && (
+                  <div className="bg-green-50 border border-green-100 rounded-xl p-6 text-center">
+                    <CheckCircle2 size={40} className="mx-auto text-green-600 mb-3" />
+                    <h4 className="font-semibold text-green-800 mb-1">Migration complete</h4>
+                    <p className="text-xs text-green-600 mb-4">
+                      Virtual account is active.
+                    </p>
+                    {account?.bitnobVirtualAccount?.account_number && (
+                      <div className="bg-white border border-gray-200 rounded-xl p-4 mb-4">
+                        <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Status</p>
+                        <p className="text-xs text-green-700 font-medium mb-2">Active • Deposits handled by Bitnob</p>
+                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
+                          <span className="text-gray-500">Account number</span>
+                          <span className="font-medium text-black truncate">{account.bitnobVirtualAccount.account_number}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
+                          <span className="text-gray-500">Bank</span>
+                          <span className="font-medium text-black">{account.bitnobVirtualAccount.bank_name || 'Bitnob'}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
+                          <span className="text-gray-500">Customer ID</span>
+                          <span className="font-medium text-black truncate">{account.bitnobCustomerId || '—'}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-4 text-sm">
+                          <span className="text-gray-500">Created</span>
+                          <span className="font-medium text-black">{account.bitnobVirtualAccount?.created_at ? new Date(account.bitnobVirtualAccount.created_at).toLocaleDateString() : '—'}</span>
+                        </div>
+                      </div>
+                    )}
+                    <button
+                      onClick={async () => { setMigrationStage('idle'); await fetchProfile(token!) }}
+                      className="w-full py-3 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900"
+                    >
+                      Done
+                    </button>
+                  </div>
+                )}
+              </Card>
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
+  )
+}

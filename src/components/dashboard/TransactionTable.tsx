@@ -1,0 +1,60 @@
+import { useState } from 'react'
+import TransactionRow from './TransactionRow'
+import type { TxRow } from '../../pages/Dashboard'
+
+type Tab = 'web3' | 'virtual'
+
+interface Props {
+  web3Txs: TxRow[]
+  virtualTxs: TxRow[]
+}
+
+export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
+  const [tab, setTab] = useState<Tab>('web3')
+
+  const rows = tab === 'web3' ? web3Txs : virtualTxs
+  const emptyLabel = tab === 'web3' ? 'No on-chain activity yet' : 'No virtual account activity yet'
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-6">
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-sm font-semibold text-gray-700">Recent Transactions</h3>
+        <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5">
+          <button
+            onClick={() => setTab('web3')}
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              tab === 'web3' ? 'bg-green-800 text-white' : 'text-gray-600 hover:text-black'
+            }`}
+          >
+            Web3
+          </button>
+          <button
+            onClick={() => setTab('virtual')}
+            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+              tab === 'virtual' ? 'bg-green-800 text-white' : 'text-gray-600 hover:text-black'
+            }`}
+          >
+            Virtual Account
+          </button>
+        </div>
+      </div>
+
+      <div className="max-h-[400px] overflow-y-auto">
+        {rows.length > 0 ? (
+          rows.map((r, i) => (
+            <TransactionRow
+              key={i}
+              label={r.label}
+              amount={r.amount}
+              type={r.type}
+              date={r.date}
+              sublabel={r.sublabel}
+            />
+          ))
+        ) : (
+          <div className="text-xs text-gray-500 text-center py-10">{emptyLabel}</div>
+        )}
+      </div>
+    </div>
+  )
+}

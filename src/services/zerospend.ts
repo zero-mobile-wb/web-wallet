@@ -1,0 +1,237 @@
+import { env } from '../lib/env'
+
+const ZS = env.zerospendUrl.replace(/\/$/, '')
+
+interface ZSUser {
+  email: string
+  name?: string
+  country?: string
+  walletAddress?: string
+  balanceNGN: number
+  verified: boolean
+  virtualAccount: {
+    account_number: string
+    bank_name: string
+    bank_code: string
+  } | null
+  virtualCards: Array<{
+    id: string
+    maskedpan: string
+    name_on_card: string
+    card_type: string
+    currency: string
+    amount: number
+    expiration: string
+    is_active: boolean
+    frozen: boolean
+  }>
+  recipients: Array<{
+    id: string
+    name: string
+    account_number: string
+    bank_code: string
+    bank_name: string
+    country: string
+    currency: string
+  }>
+  twoFactor: {
+    pinSet: boolean
+    passkeySet: boolean
+    preferred: string
+  }
+  notifications: Array<{
+    id: string
+    kind: string
+    title: string
+    body: string
+    ref: string
+    read: boolean
+    createdAt: string
+  }>
+  createdAt: string
+}
+
+interface ZSTransaction {
+  reference: string
+  kind: 'onramp' | 'offramp' | 'send' | 'card' | 'va' | 'fundraiser-payout'
+  direction: 'in' | 'out'
+  asset: string | null
+  amount: number | null
+  currency: string | null
+  status: string
+  effectiveStatus: string
+  expiresAt: string | null
+  createdAt: string
+  details: Record<string, any>
+}
+
+interface ZSOrderStatus {
+  success: boolean
+  status: string
+  kind: string
+  amount: number
+  currency: string
+}
+
+function headers(token?: string) {
+  const h: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) h.Authorization = `Bearer ${token}`
+  return h
+}
+
+async function json<T>(res: Response): Promise<T> {
+  let body: any = {}
+  try {
+    body = await res.json()
+  } catch {}
+  if (!res.ok) {
+    throw new Error(body?.error || body?.message || `Request failed (${res.status})`)
+  }
+  return body
+}
+
+async function get<T>(path: string, token?: string): Promise<T> {
+  const res = await fetch(`${ZS}${path}`, { headers: headers(token) })
+  return json<T>(res)
+}
+
+async function post<T>(path: string, body: any, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
+  const res = await fetch(`${ZS}${path}`, {
+    method: 'POST',
+    headers: { ...headers(token), ...extraHeaders },
+    body: JSON.stringify(body),
+  })
+  return json<T>(res)
+}
+
+export const zerospendApi = {
+  // GET /api/zerospend/auth/me — current user profile
+  me: (token: string) =>
+    get<{ success: true; user: ZSUser }>('/api/zerospend/auth/me', token).then(r => r.user),
+
+  // GET /api/zerospend/transactions — current user's transactions
+  transactions: (token: string, limit = 50) =>
+    get<{ success: true; transactions: ZSTransaction[] }>(
+      `/api/zerospend/transactions?limit=${limit}`,
+      token
+    ).then(r => r.transactions),
+
+  // GET /api/zerospend/auth/va-balance — this VA's balance (sum of completed txns)
+  vaBalance: (token: string) =>
+    get<{ success: true; balance: { available: number; currency: string; account_number: string; transactionCount?: number } }>(
+      '/api/zerospend/auth/va-balance',
+      token
+    ).then(r => r.balance),
+
+  // GET /api/zerospend/auth/va-transactions — Bitnob VA deposit transactions
+  vaTransactions: (token: string, limit = 50) =>
+    get<{ success: true; transactions: any[] }>(
+      `/api/zerospend/auth/va-transactions?limit=${limit}`,
+      token
+    ).then(r => r.transactions),
+
+  // POST /api/zerospend/auth/va-withdraw — send NGN out of the Bitnob VA
+  vaWithdraw: (token: string, body: { amount: number; bankCode: string; accountNumber: string; beneficiaryName: string; paymentReason?: string }) =>
+    post<{ success: true; finalized: any }>(
+      '/api/zerospend/auth/va-withdraw',
+      body,
+      token
+    ),
+
+  // GET /api/zerospend/cards — current user's cards
+  cards: (token: string) =>
+    get<{ success: true; cards: any[] }>('/api/zerospend/cards', token).then(r => r.cards),
+
+  // POST /api/flipeet/rate — onramp rate
+  onrampRate: (body: { asset: string; network: string; currency: string; country: string }) =>
+    post('/api/flipeet/rate', body),
+
+  // POST /api/flipeet/quote — onramp quote
+  onrampQuote: (body: { asset: string; network: string; currency: string; country: string; amount: number; channel?: string }) =>
+    post('/api/flipeet/quote', body),
+
+  // POST /api/flipeet/offramp/rate — offramp rate
+  offrampRate: (body: { asset: string; network: string; currency: string; country: string }) =>
+    post('/api/flipeet/offramp/rate', body),
+
+  // POST /api/flipeet/offramp/quote — offramp quote
+  offrampQuote: (body: { asset: string; network: string; currency: string; country: string; amount: number; channel?: string }) =>
+    post('/api/flipeet/offramp/quote', body),
+
+  // POST /api/flipeet/initialize — create onramp order (requires auth + 2FA)
+  onrampInitialize: (token: string, twoFactorToken: string, body: any) =>
+    post('/api/flipeet/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // POST /api/flipeet/offramp/initialize — create offramp order (requires auth + 2FA)
+  offrampInitialize: (token: string, twoFactorToken: string, body: any) =>
+    post('/api/flipeet/offramp/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // GET /api/flipeet/status/:reference — poll order status
+  orderStatus: (reference: string) => get<ZSOrderStatus>(`/api/flipeet/status/${reference}`),
+
+  // GET /api/zerospend/banks — Nigerian bank list
+  banks: () => get<{ success: true; banks: any[] }>('/api/zerospend/banks').then(r => r.banks),
+
+  // GET /api/zerospend/banks/resolve — resolve account name for account_number + bank_code
+  resolveAccount: (accountNumber: string, bankCode: string) =>
+    get<{ success: true; accountName?: string; account_name?: string; accountNumber?: string; bankCode?: string }>(
+      `/api/zerospend/banks/resolve?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`
+    ),
+
+  // POST /api/zerospend/auth/pin — start PIN setup (emails an OTP)
+  startPinSetup: (token: string, pin: string) =>
+    post<{ success: true; needsOtp: boolean }>('/api/zerospend/auth/pin', { pin }, token),
+
+  // POST /api/zerospend/auth/pin/confirm — confirm the emailed OTP to save the PIN
+  confirmPinSetup: (token: string, otp: string) =>
+    post<{ success: true; user: ZSUser }>('/api/zerospend/auth/pin/confirm', { otp }, token),
+
+  // GET /api/zerospend/recipients — saved recipients
+  recipients: (token: string) =>
+    get<{ success: true; recipients: any[] }>('/api/zerospend/recipients', token).then(r => r.recipients),
+
+  // POST /api/zerospend/auth/2fa/authorize — mint a short-lived 2FA token (PIN or passkey)
+  authorize2FA: (token: string, method: 'pin' | 'passkey', pin?: string) =>
+    post<{ success: true; twoFactorToken: string }>(
+      '/api/zerospend/auth/2fa/authorize',
+      { method, ...(pin ? { pin } : {}) },
+      token
+    ),
+
+  // POST /api/zerospend/transfers — send NGN out of the ZeroSpend balance (requires 2FA)
+  transfer: (token: string, twoFactorToken: string, body: {
+    amount: number
+    account_number: string
+    bank_code: string
+    narration?: string
+  }) =>
+    post<{ success: true; simulated: boolean; transfer: { reference: string; status: string; amount: number; fee: number; totalDebited: number } }>(
+      '/api/zerospend/transfers',
+      body,
+      token,
+      { 'x-2fa-token': twoFactorToken }
+    ),
+
+  // POST /api/zerospend/recipients — link a bank account
+  addRecipient: (token: string, body: { account_number: string; bank_code: string; bank_name?: string; country?: string; currency?: string }) =>
+    post('/api/zerospend/recipients', body, token),
+
+  // POST /api/zerospend/auth/migrate-va — clear old Flutterwave VA (requires 2FA)
+  migrateVa: (token: string, twoFactorToken: string, oldAccountNumber?: string) =>
+    post<{ success: true; user: ZSUser }>(
+      '/api/zerospend/auth/migrate-va',
+      { oldAccountNumber },
+      token,
+      { 'x-2fa-token': twoFactorToken }
+    ),
+
+  // Forgot password
+  forgotPasswordSendOtp: (email: string) =>
+    post('/api/zerospend/auth/forgot-password/send-otp', { email }),
+
+  forgotPasswordCheckOtp: (email: string, otp: string) =>
+    post('/api/zerospend/auth/forgot-password/check-otp', { email, otp }),
+
+  forgotPasswordReset: (email: string, otp: string, newPassword: string) =>
+    post('/api/zerospend/auth/forgot-password/reset', { email, otp, newPassword }),
+}
