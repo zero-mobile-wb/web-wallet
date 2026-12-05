@@ -54,7 +54,7 @@ export async function fetchJupiterTokens(): Promise<SPLToken[]> {
       }))
     }
   } catch (e) {
-    console.warn('[Jupiter] Tag API failed:', e?.message || e)
+    console.warn('[Jupiter] Tag API failed:', e instanceof Error ? e.message : e)
   }
   return FALLBACK_TOKENS
 }
@@ -76,7 +76,7 @@ export async function getJupiterPriceByMint(mint: string): Promise<number | null
       }
     }
   } catch (e) {
-    console.warn('[Jupiter] Price fetch failed:', e?.message || e)
+    console.warn('[Jupiter] Price fetch failed:', e instanceof Error ? e.message : e)
   }
   return null
 }
@@ -102,7 +102,7 @@ export async function searchJupiterTokens(query: string): Promise<SPLToken[]> {
       }))
     }
   } catch (e) {
-    console.warn('[Jupiter] Search API failed:', e?.message || e)
+    console.warn('[Jupiter] Search API failed:', e instanceof Error ? e.message : e)
   }
 
   // Fallback: filter local common tokens

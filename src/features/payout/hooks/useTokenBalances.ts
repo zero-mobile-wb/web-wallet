@@ -28,16 +28,15 @@ export function useTokenBalances() {
       const tokenList: SelectedToken[] = []
 
       // Add SOL first if balance > 0
-      if (solBalance && solBalance.amount > 0) {
-        const logo = solanaApi.getTokenLogo(solBalance.mint)
+      if (solBalance && solBalance > 0) {
         tokenList.push({
-          mint: solBalance.mint,
-          symbol: solBalance.symbol,
-          name: logo?.name || solBalance.symbol,
-          logoURI: logo?.logoURI || '',
-          decimals: solBalance.decimals,
-          balance: solBalance.amount,
-          uiAmount: solBalance.amount,
+          mint: 'So11111111111111111111111111111111111111112',
+          symbol: 'SOL',
+          name: 'Solana',
+          logoURI: '',
+          decimals: 9,
+          balance: solBalance,
+          uiAmount: solBalance,
           amount: '',
         })
       }
