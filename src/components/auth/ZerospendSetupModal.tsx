@@ -208,7 +208,7 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
         <div
           className={`
-            w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+            w-[calc(100%-2rem)] max-w-lg md:w-[600px] md:h-[600px] md:max-w-[600px]
             absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
             bg-background rounded-2xl border border-border shadow-2xl
            
@@ -340,7 +340,7 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
         <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
         <div
           className={`
-            w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+            w-[calc(100%-2rem)] max-w-lg md:w-[600px] md:h-[600px] md:max-w-[600px]
             absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
             bg-background rounded-2xl border border-border shadow-2xl
            
@@ -380,7 +380,7 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
       <div className="fixed inset-0 bg-black/30 backdrop-blur-sm transition-opacity duration-300" />
       <div
         className={`
-          w-full max-w-lg mx-4 md:mx-0 md:w-[600px] md:h-[600px] md:max-w-[600px]
+          w-[calc(100%-2rem)] max-w-lg md:w-[600px] md:h-[600px] md:max-w-[600px]
           absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
           bg-background rounded-2xl border border-border shadow-2xl
          

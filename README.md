@@ -1,32 +1,63 @@
-# React + TypeScript + Vite
+# ZeroSpend — Pay with Any Token
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**A Solana Pay checkout where merchants price in their own currency and customers pay with whatever token they hold.**
 
-Currently, two official plugins are available:
+Merchants price in their own currency (EUR, GBP, CAD, AUD, MYR, NGN or PHP). Customers pay with whatever token they hold — not only stablecoins. ZeroSpend quotes the live rate, checks that the token has enough liquidity to swap, and settles to the merchant in USDC.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## The Problem
 
-## React Compiler
+Today, paying with crypto means the merchant and customer must agree on a single asset (usually a stablecoin). Customers holding SOL, USDT, or long-tail SPL tokens are stuck, and merchants are forced to price in USD. This creates friction at checkout and excludes most holders from spending.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## What ZeroSpend Does
 
-## Expanding the Oxlint configuration
+1. **Merchant prices in their own currency** — EUR, GBP, CAD, AUD, MYR, NGN or PHP.
+2. **Customer pays with any token** — SOL, USDC, USDT, or any SPL token.
+3. **Live quote** — the app fetches the onchain token price and converts across fiat currencies in real time.
+4. **Liquidity check** — before quoting, the app verifies the token has enough pool liquidity to swap into USDC.
+5. **Settlement in USDC** — the merchant always receives USDC, regardless of what the customer paid with.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## Data Sources
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+- **Onchain token prices** — live prices for SPL tokens.
+- **Simple price across fiat currencies** — conversion across EUR, GBP, CAD, AUD, MYR, NGN and PHP.
+- **Pool liquidity** — liquidity checks to guarantee a token can be swapped to USDC before a quote is shown.
+
+## Features
+
+- Solana Pay checkout flow
+- Multi-currency merchant pricing (7 fiat currencies)
+- Pay with any SPL token (not just stablecoins)
+- Live rate quoting with liquidity validation
+- USDC settlement to merchants
+- Self-custody wallet, Naira on/off-ramp via Bitnob virtual accounts, and transaction history
+
+## Tech Stack
+
+- **Frontend:** React + TypeScript + Vite
+- **Chain:** Solana (SPL tokens, Solana Pay)
+- **Backend:** Node.js (Express) — ZeroSpend API
+- **Data:** Jupiter / CoinGecko prices, onchain liquidity
+
+## Getting Started
+
+```bash
+npm install
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Production build:
+
+```bash
+npm run build
+```
+
+## Repository Layout
+
+- `web-wallet/` — React + Vite wallet and checkout UI
+- `zerospend-server/` — ZeroSpend API (auth, Bitnob virtual accounts, payouts)
+- `zeroo/` — React Native (Expo) mobile app
+- `kora-pay/` — gasless relay service
+
+## License
+
+Built for a hackathon submission.

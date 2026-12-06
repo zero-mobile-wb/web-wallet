@@ -12,6 +12,7 @@ import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
 import { env } from '../lib/env'
 import { Plus } from 'lucide-react'
+import { createPortal } from 'react-dom'
 
 const RPC = env.rpcFastUrl
 
@@ -446,11 +447,11 @@ export default function WalletPage() {
             <Field label="Amount (NGN)"><input className={inputCls} value={ngnAmount} onChange={(e) => setNgnAmount(e.target.value)} placeholder="5000" inputMode="decimal" /></Field>
             <Field label="Account Number"><input className={inputCls} value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} placeholder="0123456789" inputMode="numeric" /></Field>
             <Field label="Bank">
-              <button type="button" onClick={() => setBankModalOpen(true)} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
+              <button type="button" onClick={() => { setBankSearch(''); setBankModalOpen(true) }} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
             </Field>
-            {bankModalOpen && (
-              <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => setBankModalOpen(false)}>
-                <div className="bg-white rounded-xl p-4 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            {bankModalOpen && createPortal(
+              <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60]" onClick={() => setBankModalOpen(false)}>
+                <div className="bg-white rounded-xl p-4 w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
                   <input className={inputCls} placeholder="Search bank..." value={bankSearch} onChange={(e) => setBankSearch(e.target.value)} autoFocus />
                   <div className="max-h-64 overflow-y-auto mt-2">
                     {banks.filter((b) => b.name.toLowerCase().includes(bankSearch.toLowerCase())).map((b) => (
@@ -458,7 +459,8 @@ export default function WalletPage() {
                     ))}
                   </div>
                 </div>
-              </div>
+              </div>,
+              document.body
             )}
             {resolving ? (
               <p className="text-xs text-gray-500 mb-3">Resolving account…</p>
