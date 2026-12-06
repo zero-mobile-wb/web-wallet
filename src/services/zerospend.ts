@@ -178,6 +178,14 @@ export const zerospendApi = {
       `/api/zerospend/banks/resolve?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`
     ),
 
+  // POST /api/zerospend/auth/lookup-account — Bitnob account name lookup (fallback)
+  lookupAccount: (accountNumber: string, bankCode: string, token?: string) =>
+    post<{ success: true; accountName?: string; account_name?: string }>(
+      '/api/zerospend/auth/lookup-account',
+      { accountNumber, bankCode },
+      token
+    ),
+
   // POST /api/zerospend/auth/pin — start PIN setup (emails an OTP)
   startPinSetup: (token: string, pin: string) =>
     post<{ success: true; needsOtp: boolean }>('/api/zerospend/auth/pin', { pin }, token),

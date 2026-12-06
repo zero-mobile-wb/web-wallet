@@ -157,7 +157,15 @@ export default function WalletPage() {
     setPin('')
     setEditing(false)
     setReceiveAddress('')
-  }, [])
+    // Offramp defaults to the user's own Bitnob VA (editable to another).
+    if (a === 'offramp') {
+      const va = account?.bitnobVirtualAccount
+      setAccountNumber(va?.account_number || '')
+      setBankCode(va?.bank_code || '')
+      setBankName(va?.bank_name || '')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.bitnobVirtualAccount?.account_number])
 
   useEffect(() => {
     resetFlow(active)
@@ -199,7 +207,7 @@ export default function WalletPage() {
   }, [])
 
   useEffect(() => {
-    if (active !== 'send-naira') return
+    if (active !== 'send-naira' && active !== 'offramp') return
     if (!/^\d{10}$/.test(accountNumber) || !bankCode) {
       setAccountName('')
       return
@@ -211,7 +219,13 @@ export default function WalletPage() {
         const r: any = await zerospendApi.resolveAccount(accountNumber, bankCode)
         if (!cancelled) setAccountName(r?.accountName || r?.account_name || '')
       } catch {
-        if (!cancelled) setAccountName('')
+        // Flutterwave lookup failed — try Bitnob (used for payouts).
+        try {
+          const r: any = await zerospendApi.lookupAccount(accountNumber, bankCode, token || '')
+          if (!cancelled) setAccountName(r?.accountName || r?.account_name || '')
+        } catch {
+          if (!cancelled) setAccountName('')
+        }
       } finally {
         if (!cancelled) setResolving(false)
       }
@@ -220,7 +234,7 @@ export default function WalletPage() {
       cancelled = true
       clearTimeout(t)
     }
-  }, [active, accountNumber, bankCode])
+  }, [active, accountNumber, bankCode, token])
 
   // ── Auto quote (debounced) as the amount changes ─────────────
   useEffect(() => {
@@ -439,6 +453,14 @@ export default function WalletPage() {
     : s === 'active' ? 'border-black bg-white text-black'
     : 'border-gray-200 text-gray-400 bg-white'
 
+  const estimateTradeFee = (kind: 'onramp' | 'offramp', amount: string | number) => {
+    const n = Number(amount) || 0
+    if (n <= 0) return 0
+    const rate = kind === 'onramp' ? 0.005 : 0.01
+    return Math.round(Math.max(n * rate, 100) * 100) / 100
+  }
+  const sendNairaFee = Number(ngnAmount) > 10000 ? 40 : 0
+
   const renderStepContent = (key: string) => {
     switch (key) {
       case 'details':
@@ -449,19 +471,6 @@ export default function WalletPage() {
             <Field label="Bank">
               <button type="button" onClick={() => { setBankSearch(''); setBankModalOpen(true) }} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
             </Field>
-            {bankModalOpen && createPortal(
-              <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60]" onClick={() => setBankModalOpen(false)}>
-                <div className="bg-white rounded-xl p-4 w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
-                  <input className={inputCls} placeholder="Search bank..." value={bankSearch} onChange={(e) => setBankSearch(e.target.value)} autoFocus />
-                  <div className="max-h-64 overflow-y-auto mt-2">
-                    {banks.filter((b) => b.name.toLowerCase().includes(bankSearch.toLowerCase())).map((b) => (
-                      <button key={b.code} type="button" onClick={() => { setBankCode(b.code); setBankName(b.name); setBankSearch(''); setBankModalOpen(false) }} className={`block w-full text-left px-3 py-2 text-sm hover:bg-gray-100 ${bankCode === b.code ? 'bg-gray-100 font-semibold' : ''}`}>{b.name}</button>
-                    ))}
-                  </div>
-                </div>
-              </div>,
-              document.body
-            )}
             {resolving ? (
               <p className="text-xs text-gray-500 mb-3">Resolving account…</p>
             ) : accountName ? (
@@ -502,6 +511,11 @@ export default function WalletPage() {
       case 'authorize':
         return (
           <>
+            {sendNairaFee > 0 && (
+              <p className="text-xs text-gray-500 mb-3">
+                A ₦{sendNairaFee.toLocaleString()} fee applies (amounts over ₦10,000). Total debit: <span className="font-semibold text-black">₦{(Number(ngnAmount) + sendNairaFee).toLocaleString()}</span>.
+              </p>
+            )}
             <Field label="PIN"><input className={inputCls} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="••••" type="password" inputMode="numeric" /></Field>
             <button onClick={submitSendNaira} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Authorizing…' : 'Authorize & Send'}</button>
           </>
@@ -538,6 +552,11 @@ export default function WalletPage() {
                 <p className="text-xs text-gray-500">Enter an amount to see the rate.</p>
               )}
             </div>
+            {Number(tradeAmount) > 0 && (
+              <p className="text-xs text-gray-500 mb-3">
+                Fee: <span className="font-semibold text-black">₦{estimateTradeFee(active === 'onramp' ? 'onramp' : 'offramp', tradeAmount).toLocaleString()}</span>
+              </p>
+            )}
             <button onClick={() => goTo(1)} disabled={!rate || busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">Continue</button>
           </>
         )
@@ -595,8 +614,17 @@ export default function WalletPage() {
         return (
           <>
             <Field label="Account Number"><input className={inputCls} value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} placeholder="0123456789" inputMode="numeric" /></Field>
-            <Field label="Bank Code"><input className={inputCls} value={bankCode} onChange={(e) => setBankCode(e.target.value)} placeholder="058" inputMode="numeric" /></Field>
-            <button onClick={() => goTo(2)} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900">Continue</button>
+            <Field label="Bank">
+              <button type="button" onClick={() => { setBankSearch(''); setBankModalOpen(true) }} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
+            </Field>
+            {resolving ? (
+              <p className="text-xs text-gray-500 mb-3">Resolving account…</p>
+            ) : accountName ? (
+              <p className="text-xs text-gray-600 mb-3">Account name: <span className="font-semibold text-black">{accountName}</span></p>
+            ) : accountNumber.length === 10 && bankCode ? (
+              <p className="text-xs text-red-500 mb-3">Could not resolve account name.</p>
+            ) : null}
+            <button onClick={() => goTo(2)} disabled={!accountName} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">Continue</button>
           </>
         )
       case 'send':
@@ -692,6 +720,21 @@ export default function WalletPage() {
           {msg && <p className={`text-xs mt-4 ${msg.ok ? 'text-green-600' : 'text-red-600'}`}>{msg.text}</p>}
         </div>
       </div>
+
+      {/* Bank selector modal (shared by Send Naira and Offramp) */}
+      {bankModalOpen && createPortal(
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60]" onClick={() => setBankModalOpen(false)}>
+          <div className="bg-white rounded-xl p-4 w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
+            <input className={inputCls} placeholder="Search bank..." value={bankSearch} onChange={(e) => setBankSearch(e.target.value)} autoFocus />
+            <div className="max-h-64 overflow-y-auto mt-2">
+              {banks.filter((b) => b.name.toLowerCase().includes(bankSearch.toLowerCase())).map((b) => (
+                <button key={b.code} type="button" onClick={() => { setBankCode(b.code); setBankName(b.name); setBankSearch(''); setBankModalOpen(false) }} className={`block w-full text-left px-3 py-2 text-sm hover:bg-gray-100 ${bankCode === b.code ? 'bg-gray-100 font-semibold' : ''}`}>{b.name}</button>
+              ))}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Floating circular action button (mobile only) */}
       <button

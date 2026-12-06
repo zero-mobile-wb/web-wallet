@@ -1,8 +1,8 @@
 # ZeroSpend — Pay with Any Token
 
-**A Solana Pay checkout where merchants price in their own currency and customers pay with whatever token they hold.**
+**A Payout Feature where merchants price in Naira and customers pay with whatever token they hold.**
 
-Merchants price in their own currency (EUR, GBP, CAD, AUD, MYR, NGN or PHP). Customers pay with whatever token they hold — not only stablecoins. ZeroSpend quotes the live rate, checks that the token has enough liquidity to swap, and settles to the merchant in USDC.
+Merchants price in their own currency (NGN ). Customers pay with whatever token they hold — not only stablecoins. ZeroSpend quotes the live rate, checks that the token has enough liquidity to swap, and settles to the merchant in USDC with Coingecko APi
 
 ## The Problem
 
@@ -10,7 +10,7 @@ Today, paying with crypto means the merchant and customer must agree on a single
 
 ## What ZeroSpend Does
 
-1. **Merchant prices in their own currency** — EUR, GBP, CAD, AUD, MYR, NGN or PHP.
+1. **Merchant prices in their own currency** — NGN
 2. **Customer pays with any token** — SOL, USDC, USDT, or any SPL token.
 3. **Live quote** — the app fetches the onchain token price and converts across fiat currencies in real time.
 4. **Liquidity check** — before quoting, the app verifies the token has enough pool liquidity to swap into USDC.
@@ -37,26 +37,6 @@ Today, paying with crypto means the merchant and customer must agree on a single
 - **Chain:** Solana (SPL tokens, Solana Pay)
 - **Backend:** Node.js (Express) — ZeroSpend API
 - **Data:** Jupiter / CoinGecko prices, onchain liquidity
-
-## Getting Started
-
-```bash
-npm install
-npm run dev
-```
-
-Production build:
-
-```bash
-npm run build
-```
-
-## Repository Layout
-
-- `web-wallet/` — React + Vite wallet and checkout UI
-- `zerospend-server/` — ZeroSpend API (auth, Bitnob virtual accounts, payouts)
-- `zeroo/` — React Native (Expo) mobile app
-- `kora-pay/` — gasless relay service
 
 ## License
 
