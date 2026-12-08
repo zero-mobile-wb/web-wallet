@@ -1,4 +1,6 @@
 import { env } from '../lib/env'
+import { getAssociatedTokenAddressSync } from '@solana/spl-token'
+import { PublicKey } from '@solana/web3.js'
 
 const RPC = env.rpcFastUrl
 // Some load-balanced RPC nodes return empty signature history for certain
@@ -315,6 +317,15 @@ export const solanaApi = {
     }
     balances.sort((a, b) => b.amount - a.amount)
     return balances
+  },
+
+  // Derive the user's USDC Associated Token Account (ATA) on Solana.
+  // Used as the CCTP mintRecipient when USDC is bridged to Solana.
+  getAssociatedTokenAddress: (owner: string): string => {
+    if (!owner) throw new Error('Owner address required')
+    const ownerPk = new PublicKey(owner)
+    const usdcMint = new PublicKey(USDC_MINT)
+    return getAssociatedTokenAddressSync(usdcMint, ownerPk).toBase58()
   },
 }
 

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
+import { useNavigate } from 'react-router-dom'
+import { AlertTriangle } from 'lucide-react'
 import { mapPrivyUser } from '../lib/privy.tsx'
 import { useLayout } from '../lib/layout'
 import { useAuth } from '../contexts/AuthContext'
@@ -34,6 +36,7 @@ const COINGECKO_LOGOS = {
 
 export default function Dashboard() {
   const { onOpenZerospendSetup } = useLayout()
+  const navigate = useNavigate()
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const { account, token, isAuthenticated, fetchProfile, logout } = useAuth()
@@ -140,22 +143,33 @@ export default function Dashboard() {
             setVirtualTxs(virtual.slice(0, 6))
           }
 
-          // Bitnob VA deposit transactions — show this VA's activity first
+          // Bitnob VA transactions — deposits and withdrawals, merged with
+          // server transactions and sorted by date so the latest always shows.
           if (profile && profile.bitnobVirtualAccount?.account_number) {
             try {
               const vaTxs = await zerospendApi.vaTransactions(token, 20)
               if (mounted) {
-                const vaRows: TxRow[] = vaTxs.map((t: any) => ({
-                  label: 'NGN Received (Bitnob VA)',
-                  amount: `₦${Number(t.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-                  type: 'in',
-                  date: t.createdAt,
-                  sublabel: t.reference || profile.bitnobVirtualAccount?.account_number || undefined,
-                }))
+                const vaRows: TxRow[] = vaTxs.map((t: any) => {
+                  const isDebit = String(t.type || '').toLowerCase() === 'debit' || String(t.type || '').toLowerCase() === 'withdrawal'
+                  return {
+                    label: isDebit ? 'Withdrawn from Virtual Account' : 'NGN Received (Bitnob VA)',
+                    amount: `₦${Number(t.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+                    type: isDebit ? 'out' : 'in',
+                    date: t.createdAt,
+                    sublabel: t.reference || profile.bitnobVirtualAccount?.account_number || undefined,
+                  }
+                })
                 setVirtualTxs(prev => {
-                  const seen = new Set(vaRows.map(r => r.sublabel).filter(Boolean))
-                  const deduped = prev.filter(r => !(r.sublabel && seen.has(r.sublabel)))
-                  return [...vaRows, ...deduped].slice(0, 6)
+                  const combined = [...prev, ...vaRows]
+                  const seen = new Set<string>()
+                  const deduped = combined.filter(r => {
+                    if (!r.sublabel || seen.has(r.sublabel)) return false
+                    seen.add(r.sublabel)
+                    return true
+                  })
+                  return deduped
+                    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                    .slice(0, 6)
                 })
               }
             } catch { /* best-effort */ }
@@ -227,9 +241,28 @@ export default function Dashboard() {
               )}
             </div>
           </div>
+          {isAuthenticated && !account?.bitnobVirtualAccount?.account_number && (
+            <div className="mt-4 mx-4 md:mx-12 flex flex-col md:flex-row md:items-center md:justify-between gap-4 px-6 py-6 rounded-2xl border border-amber-100 bg-amber-50 text-black shadow-sm">
+              <div className="flex flex-col md:flex-row items-center gap-4">
+                <AlertTriangle size={20} className="text-amber-600 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-black truncate">Complete KYC to get a Spend Virtual Account</p>
+                  <p className="text-xs text-gray-600 truncate">
+                    Verify your identity to receive a Bitnob virtual account for Naira deposits and withdrawals.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => navigate('/settings?tab=complete-kyc')}
+                className="px-5 py-2 rounded-xl bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 transition-colors shrink-0"
+              >
+                Complete KYC
+              </button>
+            </div>
+          )}
           {!isAuthenticated && (
-            <div className="mt-4 mx-4 md:mx-12 flex items-center justify-between gap-4 px-6 py-6 rounded-2xl border border-green-100 bg-green-50 text-black shadow-sm">
-              <div className="flex items-center gap-4">
+            <div className="mt-4 mx-4 md:mx-12 flex flex-col md:flex-row md:items-center md:justify-between gap-4 px-6 py-6 rounded-2xl border border-green-100 bg-green-50 text-black shadow-sm">
+              <div className="flex flex-col md:flex-row items-center gap-4">
                 <img src={safeImg} alt="Safe" className="w-16 h-16 shrink-0 object-contain" />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-black truncate">Set up your ZeroSpend account</p>
@@ -275,6 +308,7 @@ export default function Dashboard() {
           <ActivityChart data={chartData} />
           <TransactionTable web3Txs={web3Txs} virtualTxs={virtualTxs} />
         </div>
+
       </main>
     </div>
   )

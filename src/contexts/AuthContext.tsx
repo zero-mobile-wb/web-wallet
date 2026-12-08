@@ -9,6 +9,9 @@ export interface ZerospendAccount {
   name?: string
   country?: string
   walletAddress?: string
+  referralCode?: string | null
+  referredBy?: string | null
+  referralCount?: number
   balanceNGN: number
   verified: boolean
   virtualAccount: {
@@ -43,7 +46,8 @@ export interface AuthContextValue {
   isAuthenticated: boolean
   isLoading: boolean
   setup: (email: string) => Promise<void>
-  verifyOtp: (email: string, otp: string, password: string) => Promise<void>
+  checkOtp: (email: string, otp: string) => Promise<boolean>
+  verifyOtp: (email: string, otp: string, password: string, referralCode?: string) => Promise<void>
   login: (email: string, password: string) => Promise<void>
   forgotPasswordSendOtp: (email: string) => Promise<void>
   forgotPasswordCheckOtp: (email: string, otp: string) => Promise<void>
@@ -99,11 +103,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const verifyOtp = useCallback(async (email: string, otp: string, password: string) => {
+  const checkOtp = useCallback(async (email: string, otp: string): Promise<boolean> => {
+    const res = await fetch(`${ZS}/api/zerospend/auth/check-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, otp }),
+    })
+    if (!res.ok) return false
+    const data = await res.json().catch(() => ({}))
+    return Boolean(data.success)
+  }, [])
+
+  const verifyOtp = useCallback(async (email: string, otp: string, password: string, referralCode?: string) => {
     const res = await fetch(`${ZS}/api/zerospend/auth/verify-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, otp, password }),
+      body: JSON.stringify({ email, otp, password, referralCode }),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
@@ -177,6 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       needsBitnobMigration: account?.needsBitnobMigration ?? false,
       refetchProfile,
       setup,
+      checkOtp,
       verifyOtp,
       login,
       forgotPasswordSendOtp,

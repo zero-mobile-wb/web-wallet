@@ -10,16 +10,20 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@circle-fin/bridge-kit": "^1.17.5",
     "@lazorkit/wallet": "^3.4.1",
     "@privy-io/react-auth": "^3.52.1",
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.99.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.84.0",
+    "qr-code-styling": "^1.9.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

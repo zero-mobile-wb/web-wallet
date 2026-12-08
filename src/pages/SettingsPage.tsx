@@ -29,7 +29,7 @@ import { zerospendApi } from '../services/zerospend'
 const inputCls =
   'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-black focus:outline-none focus:ring-2 focus:ring-black/10'
 
-type Tab = 'account' | 'appearance' | 'notifications' | 'migration'
+type Tab = 'account' | 'appearance' | 'notifications' | 'complete-kyc' | 'referral'
 
 function Badge({ tone, children }: { tone: 'green' | 'yellow' | 'gray'; children: ReactNode }) {
   const cls =
@@ -93,7 +93,7 @@ export default function SettingsPage() {
   const urlTab = searchParams.get('tab')
 
   useEffect(() => {
-    if (urlTab && ['account', 'appearance', 'notifications', 'migration'].includes(urlTab)) {
+    if (urlTab && ['account', 'appearance', 'notifications', 'complete-kyc', 'referral'].includes(urlTab)) {
       setTab(urlTab as Tab)
     }
   }, [urlTab])
@@ -116,6 +116,10 @@ export default function SettingsPage() {
   const [phone, setPhone] = useState('')
   const [fullName, setFullName] = useState('')
   const [migrationMsg, setMigrationMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  // Referral state
+  const [referralBusy, setReferralBusy] = useState(false)
+  const [referralMsg, setReferralMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const copy = async (value: string, key: string) => {
     try {
@@ -226,6 +230,25 @@ export default function SettingsPage() {
     }
   }
 
+  const generateReferral = async () => {
+    if (!token) return
+    setReferralBusy(true); setReferralMsg(null)
+    try {
+      const res = await fetch(`${env.zerospendUrl}/api/zerospend/auth/referral/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data?.error || 'Failed to generate referral code')
+      setReferralMsg({ ok: true, text: 'Referral code generated.' })
+      await fetchProfile(token)
+    } catch (e: any) {
+      setReferralMsg({ ok: false, text: e?.message || 'Failed to generate referral code.' })
+    } finally {
+      setReferralBusy(false)
+    }
+  }
+
   const name = privyUser?.email?.split('@')[0] || 'User'
   const initial = name.charAt(0).toUpperCase()
 
@@ -233,7 +256,8 @@ export default function SettingsPage() {
     { id: 'account', label: 'Account', icon: <User size={15} /> },
     { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell size={15} /> },
-    { id: 'migration', label: 'VA Migration', icon: <Send size={15} /> },
+    { id: 'complete-kyc', label: 'Complete KYC', icon: <Send size={15} /> },
+    { id: 'referral', label: 'Referral', icon: <User size={15} /> },
   ]
 
   return (
@@ -255,10 +279,10 @@ export default function SettingsPage() {
           </div>
           <div className="hidden sm:flex items-center gap-2 shrink-0">
             <Badge tone="gray"><User size={12} /> Privy</Badge>
-            {account?.verified ? (
+            {account?.bitnobVirtualAccount?.account_number ? (
               <Badge tone="green"><BadgeCheck size={12} /> KYC verified</Badge>
             ) : (
-              <Badge tone="yellow">KYC pending</Badge>
+              <Badge tone="yellow">Complete KYC</Badge>
             )}
           </div>
         </div>
@@ -394,7 +418,7 @@ export default function SettingsPage() {
               </Card>
             )}
 
-            {tab === 'migration' && (
+            {tab === 'complete-kyc' && (
               <Card title="Virtual Account Migration" icon={<Send size={16} />}>
                 {migrationStage === 'idle' && (
                   <>
@@ -569,6 +593,59 @@ export default function SettingsPage() {
                     >
                       Done
                     </button>
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {tab === 'referral' && (
+              <Card title="Referral Program" icon={<User size={16} />}>
+                <p className="text-sm text-gray-500 mb-4">
+                  Share your referral code with friends. When they sign up using your code, you earn a referral.
+                </p>
+
+                {account?.referralCode ? (
+                  <div className="space-y-4">
+                    <div className="bg-white border border-gray-200 rounded-xl p-4">
+                      <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Your referral code</p>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-black font-semibold truncate">{account.referralCode}</span>
+                        <button
+                          onClick={() => copy(account.referralCode, 'referral')}
+                          className="text-xs font-medium text-green-700 hover:text-green-600"
+                          title="Copy"
+                        >
+                          {copied === 'referral' ? <Check size={12} /> : <Copy size={12} />}
+                        </button>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-2">
+                        Total referrals: <span className="font-medium text-black">{account.referralCount || 0}</span>
+                      </p>
+                    </div>
+                    {referralMsg && (
+                      <p className={`text-xs mt-2 ${referralMsg.ok ? 'text-green-600' : 'text-red-600'}`}>
+                        {referralMsg.text}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <p className="text-sm text-gray-500">
+                      You don't have a referral code yet. Generate one to start referring friends.
+                    </p>
+                    <button
+                      onClick={generateReferral}
+                      disabled={referralBusy}
+                      className="w-full py-3.5 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900 disabled:opacity-60 flex items-center justify-center gap-2"
+                    >
+                      {referralBusy ? <Loader2 size={16} className="animate-spin" /> : <User size={16} />}
+                      {referralBusy ? 'Generating…' : 'Generate Referral Code'}
+                    </button>
+                    {referralMsg && (
+                      <p className={`text-xs mt-2 ${referralMsg.ok ? 'text-green-600' : 'text-red-600'}`}>
+                        {referralMsg.text}
+                      </p>
+                    )}
                   </div>
                 )}
               </Card>

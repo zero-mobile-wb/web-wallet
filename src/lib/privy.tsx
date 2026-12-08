@@ -1,11 +1,17 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
-import { PrivyProvider as RealPrivyProvider, usePrivy as RealUsePrivy } from '@privy-io/react-auth'
+import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react'
+import {
+  PrivyProvider as RealPrivyProvider,
+  usePrivy as RealUsePrivy,
+} from '@privy-io/react-auth'
 import { env } from './env'
+import { Keypair } from '@stellar/stellar-sdk'
 
 export interface PrivyUser {
   id: string
   email?: string
   walletAddress?: string
+  baseAddress?: string
+  stellarAddress?: string
 }
 
 export interface PrivyContextValue {
@@ -15,12 +21,44 @@ export interface PrivyContextValue {
   login: () => Promise<void>
   logout: () => void
   getUser: () => PrivyUser | null
+  getBaseWallet: () => { address: string } | null
+  getStellarKeypair: () => Keypair | null
+  signBaseTransaction: (tx: any) => Promise<any>
+  signStellarTransaction: (tx: any) => Promise<any>
 }
 
 const PrivyContext = createContext<PrivyContextValue | null>(null)
 
 const SOLANA_CHAINS = ['solana']
-const BASE_CHAINS = ['base']
+const BASE_CHAINS = ['base', 'evm', 'ethereum']
+
+// Simple deterministic seed derivation from Privy user ID (32 bytes).
+// Same user ID always produces the same Stellar keypair.
+function deriveStellarSeed(userId: string): Uint8Array {
+  const buf = new Uint8Array(32)
+  for (let i = 0; i < userId.length; i++) {
+    buf[i % 32] ^= userId.charCodeAt(i)
+  }
+  return buf
+}
+
+// Collect wallets from every possible Privy source.
+function collectWallets(realUser: any, walletsArr: any): any[] {
+  const allWallets: any[] = []
+  if (realUser?.wallet) allWallets.push(realUser.wallet)
+  if (realUser?.linkedAccounts) {
+    allWallets.push(...realUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
+  }
+  const arr: any = walletsArr
+  if (Array.isArray(arr)) allWallets.push(...arr)
+  else if (arr?.wallets) allWallets.push(...arr.wallets)
+  else if (arr) allWallets.push(arr)
+  return allWallets
+}
+
+function findWallet(wallets: any[], predicate: (w: any) => boolean): any | null {
+  return wallets.find(predicate) || null
+}
 
 export function PrivyProvider({ children }: { children: ReactNode }) {
   if (!env.privyAppId) {
@@ -35,44 +73,93 @@ export function PrivyProvider({ children }: { children: ReactNode }) {
 
 function PrivyInner({ children }: { children: ReactNode }) {
   const realPrivy = RealUsePrivy()
-  const [user, setUser] = useState<PrivyUser | null>(null)
+  const [user, setUser] = useState<PrivyUser | null>(() =>
+    realPrivy.user ? mapPrivyUser(realPrivy.user) : null
+  )
+
+  // Keep user in sync when Privy restores a session or login completes
+  useEffect(() => {
+    const u = realPrivy.user ? mapPrivyUser(realPrivy.user) : null
+    setUser(u)
+  }, [realPrivy.user])
+
+  const refreshUser = useCallback(() => {
+    const u = realPrivy.user ? mapPrivyUser(realPrivy.user) : null
+    setUser(u)
+    return u
+  }, [realPrivy.user])
 
   const login = useCallback(async (onComplete?: () => void) => {
-    await realPrivy.login({ loginMethods: ['email'], walletChainType: 'solana-only' })
-    setUser(mapPrivyUser(realPrivy.user))
+    await realPrivy.login({ loginMethods: ['email'] })
+    const u = refreshUser()
+    setUser(u)
     onComplete?.()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [realPrivy, refreshUser])
 
   const logout = useCallback(() => {
     realPrivy.logout()
     setUser(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [realPrivy])
 
   const getUser = useCallback((): PrivyUser | null => {
-    return mapPrivyUser(realPrivy.user)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    return user
+  }, [user])
+
+  const getBaseWallet = useCallback((): { address: string } | null => {
+    if (!user) return null
+    if (!user.baseAddress) return null
+    return { address: user.baseAddress }
+  }, [user])
+
+  const getStellarKeypair = useCallback((): Keypair | null => {
+    if (!user?.id) return null
+    return Keypair.fromRawEd25519Seed(deriveStellarSeed(user.id))
+  }, [user?.id])
+
+  const signBaseTransaction = useCallback(async (tx: any): Promise<any> => {
+    if (!user) throw new Error('Not authenticated')
+    const wallets = collectWallets(realPrivy.user, [])
+    const wallet = findWallet(wallets, (w: any) => BASE_CHAINS.includes(w.chainType) && w.address === user.baseAddress)
+    if (!wallet || !(wallet as any).signTransaction) {
+      throw new Error('No signable Base wallet available')
+    }
+    return (wallet as any).signTransaction(tx)
+  }, [user, realPrivy.user])
+
+  const signStellarTransaction = useCallback(async (tx: any): Promise<any> => {
+    const kp = getStellarKeypair()
+    if (!kp) throw new Error('No Stellar keypair')
+    tx.sign(kp)
+    return tx
+  }, [getStellarKeypair])
 
   return (
-    <PrivyContext.Provider value={{ 
+    <PrivyContext.Provider value={{
       ready: realPrivy.ready,
       authenticated: realPrivy.authenticated,
       user,
       login,
       logout,
-      getUser
+      getUser,
+      getBaseWallet,
+      getStellarKeypair,
+      signBaseTransaction,
+      signStellarTransaction,
     }}>
       {children}
     </PrivyContext.Provider>
   )
 }
 
-export function usePrivyAuth() {
+export function usePrivyChains() {
   const ctx = useContext(PrivyContext)
-  if (!ctx) throw new Error('usePrivyAuth must be used within PrivyProvider')
+  if (!ctx) throw new Error('usePrivyChains must be used within PrivyProvider')
   return ctx
+}
+
+// Re-export the real Privy auth hook for components that need it directly.
+export function usePrivyAuth() {
+  return RealUsePrivy()
 }
 
 export function mapPrivyUser(realUser: any): PrivyUser | null {
@@ -83,16 +170,16 @@ export function mapPrivyUser(realUser: any): PrivyUser | null {
     !!w && (SOLANA_CHAINS.includes(w.chainType) || w.chainType === 'solana')
   const isBase = (w: any) => !!w && (BASE_CHAINS.includes(w.chainType) || w.chainType === 'base')
 
-  // Prefer the directly-attached wallet, then any linked wallet of that chain.
-  const linkedWallets: any[] = realUser.linkedAccounts?.filter?.((a: any) => a.type === 'wallet') || []
-  const solanaWallet = (isSolana(realUser.wallet) && realUser.wallet.address) ||
-    linkedWallets.find(isSolana)?.address || ''
-  const baseWallet = (isBase(realUser.wallet) && realUser.wallet.address) ||
-    linkedWallets.find(isBase)?.address || ''
+  const allWallets = collectWallets(realUser, [])
+
+  const solanaWallet = findWallet(allWallets, isSolana)
+  const baseWallet = findWallet(allWallets, isBase)
 
   return {
     id: realUser.id,
     email,
-    walletAddress: solanaWallet || baseWallet || realUser.wallet?.address || '',
+    walletAddress: solanaWallet?.address || realUser.wallet?.address || '',
+    baseAddress: baseWallet?.address || '',
+    stellarAddress: '',
   }
 }

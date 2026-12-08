@@ -11,8 +11,9 @@ import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
 import { env } from '../lib/env'
-import { Plus } from 'lucide-react'
+import { Plus, Send, ArrowUpCircle, ArrowDownCircle, CreditCard, RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 
 const RPC = env.rpcFastUrl
 
@@ -23,16 +24,22 @@ const LOGO: Record<string, string> = {
   SOL: '',
 }
 
-type Action = 'send-token' | 'onramp' | 'offramp' | 'send-naira'
+type Action =
+  | 'send-token'
+  | 'onramp'
+  | 'offramp'
+  | 'send-naira'
+  | 'receive'
 type StepStatus = 'pending' | 'active' | 'loading' | 'done' | 'error'
 type TokenOpt = { mint: string; symbol: string; amount: number; decimals: number }
 type Deposit = { account_number?: string; bank_code?: string; bank_name?: string; address?: string; reference?: string }
 
-const ACTIONS: { id: Action; label: string }[] = [
-  { id: 'send-token', label: 'Send Token' },
-  { id: 'onramp', label: 'Onramp' },
-  { id: 'offramp', label: 'Offramp' },
-  { id: 'send-naira', label: 'Send Naira' },
+const ACTIONS: { id: Action; label: string; icon: React.ReactNode }[] = [
+  { id: 'send-token', label: 'Send Token', icon: <Send size={24} strokeWidth={2} stroke="currentColor" /> },
+  { id: 'onramp', label: 'Onramp', icon: <ArrowUpCircle size={24} strokeWidth={2} stroke="currentColor" /> },
+  { id: 'offramp', label: 'Offramp', icon: <ArrowDownCircle size={24} strokeWidth={2} stroke="currentColor" /> },
+  { id: 'send-naira', label: 'Send Naira', icon: <CreditCard size={24} strokeWidth={2} stroke="currentColor" /> },
+  { id: 'receive', label: 'Receive USDC', icon: <RefreshCw size={24} strokeWidth={2} stroke="currentColor" /> },
 ]
 
 const FLOWS: Record<Action, { key: string; title: string }[]> = {
@@ -58,6 +65,7 @@ const FLOWS: Record<Action, { key: string; title: string }[]> = {
     { key: 'send', title: 'Send USDC & verify' },
     { key: 'done', title: 'Complete' },
   ],
+  receive: [{ key: 'open', title: 'Open receive' }],
   'send-token': [
     { key: 'prepare', title: 'Prepare transaction' },
     { key: 'review', title: 'Review recipient' },
@@ -113,6 +121,7 @@ export default function WalletPage() {
   const [statuses, setStatuses] = useState<StepStatus[]>([])
   const [summaries, setSummaries] = useState<Record<number, ReactNode>>({})
   const [tokens, setTokens] = useState<TokenOpt[]>([])
+  const navigate = useNavigate()
   const [sol, setSol] = useState(0)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -163,6 +172,16 @@ export default function WalletPage() {
       setAccountNumber(va?.account_number || '')
       setBankCode(va?.bank_code || '')
       setBankName(va?.bank_name || '')
+      setAccountName(va?.bank_name || '')
+    } else {
+      setAccountNumber('')
+      setBankCode('')
+      setBankName('')
+      setAccountName('')
+    }
+    // Receive actions navigate to the Receive page instead of the flow system.
+    if (a === 'receive') {
+      navigate('/receive')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.bitnobVirtualAccount?.account_number])
@@ -194,7 +213,9 @@ export default function WalletPage() {
   const goTo = (i: number) => {
     setStepIndex(i)
     setEditing(false)
-    setStatuses((prev) => prev.map((p, idx) => (idx === i ? 'active' : p)))
+    setStatuses((prev) =>
+      prev.map((p, idx) => (idx === i ? 'active' : idx < i && p === 'active' ? 'done' : p))
+    )
   }
 
   // Load Nigerian banks + resolve account name for Send Naira
@@ -316,6 +337,7 @@ export default function WalletPage() {
     if (!token || !isAuthenticated) return setMsg({ ok: false, text: 'Set up ZeroSpend first.' })
     const destWallet = receiveAddress || privyAddress
     if (!destWallet) return setMsg({ ok: false, text: 'No Privy Solana wallet connected.' })
+    if (Number(tradeAmount) < 1500) return setMsg({ ok: false, text: 'Minimum onramp amount is ₦1,500' })
     setBusy(true); setMsg(null); setStatus(2, 'loading')
     try {
       const { twoFactorToken: tf } = await zerospendApi.authorize2FA(token, 'pin', pin)
@@ -457,7 +479,7 @@ export default function WalletPage() {
     const n = Number(amount) || 0
     if (n <= 0) return 0
     const rate = kind === 'onramp' ? 0.005 : 0.01
-    return Math.round(Math.max(n * rate, 100) * 100) / 100
+    return Math.round(n * rate * 100) / 100
   }
   const sendNairaFee = Number(ngnAmount) > 10000 ? 40 : 0
 
@@ -676,11 +698,14 @@ export default function WalletPage() {
               <button
                 key={a.id}
                 onClick={() => resetFlow(a.id)}
-                className={`aspect-square rounded-xl border flex items-center justify-center transition-all ${
-                  active === a.id ? 'bg-gray-100 border-gray-300 text-black' : 'bg-gray-50 border-gray-200 text-black hover:border-gray-400'
+                className={`aspect-square rounded-xl border flex flex-col items-center justify-center gap-1 p-2 transition-all ${
+                  active === a.id
+                    ? 'bg-green-50 border-green-800 text-green-800'
+                    : 'bg-gray-50 border-gray-200 text-gray-600 hover:border-gray-400'
                 }`}
               >
-                <span className="text-sm font-semibold">{a.label}</span>
+                {a.icon}
+                <span className="text-[10px] font-semibold leading-none">{a.label}</span>
               </button>
             ))}
           </div>
@@ -749,17 +774,17 @@ export default function WalletPage() {
       {/* Overlay list — pans over content, does not affect layout (mobile only) */}
       {menuOpen && (
         <div className="lg:hidden fixed right-6 bottom-24 z-50 w-56 bg-white border border-gray-200 rounded-xl shadow-lg p-1">
-          {ACTIONS.map((a) => (
-            <button
-              key={a.id}
-              onClick={() => { resetFlow(a.id); setMenuOpen(false) }}
-              className={`block w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-gray-100 ${
-                active === a.id ? 'bg-gray-100 font-semibold' : ''
-              }`}
-            >
-              {a.label}
-            </button>
-          ))}
+            {ACTIONS.map((a) => (
+              <button
+                key={a.id}
+                onClick={() => { resetFlow(a.id); setMenuOpen(false) }}
+                className={`block w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-gray-100 ${
+                  active === a.id ? 'bg-gray-100 font-semibold' : ''
+                }`}
+              >
+                {a.label}
+              </button>
+            ))}
         </div>
       )}
     </main>

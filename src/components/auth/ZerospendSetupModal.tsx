@@ -357,7 +357,7 @@ export default function ZerospendSetupModal({ onDone, defaultEmail }: Props) {
             </div>
             <h3 className="text-xl font-bold text-text">Account ready</h3>
             <p className="text-sm text-textLight text-center max-w-xs">
-              Your ZeroSpend account is set up. You can now send and receive Naira from your wallet.
+              Your ZeroSpend account is ready. You can now send and receive Naira straight to your bank account.
             </p>
           </div>
           <button onClick={onDone} className="w-full px-6 mb-6 flex items-center justify-center gap-2 ${primaryBtn.replace('w-full ', '')}">

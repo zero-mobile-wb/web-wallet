@@ -7,6 +7,7 @@ import LoginPage from './pages/LoginPage'
 import Dashboard from './pages/Dashboard'
 import TokensPage from './pages/TokensPage'
 import WalletPage from './pages/WalletPage'
+import ReceivePage from './pages/ReceivePage'
 import TransactionsPage from './pages/TransactionsPage'
 import SettingsPage from './pages/SettingsPage'
 import PayoutPage from './features/payout/PayoutPage'
@@ -135,6 +136,7 @@ export default function App() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/tokens" element={<TokensPage />} />
               <Route path="/wallet" element={<WalletPage />} />
+              <Route path="/receive" element={<ReceivePage />} />
               <Route path="/transactions" element={<TransactionsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/payout" element={<PayoutPage />} />
