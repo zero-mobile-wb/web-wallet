@@ -611,7 +611,7 @@ export default function SettingsPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-black font-semibold truncate">{account.referralCode}</span>
                         <button
-                          onClick={() => copy(account.referralCode, 'referral')}
+                          onClick={() => copy(account.referralCode || '', 'referral')}
                           className="text-xs font-medium text-green-700 hover:text-green-600"
                           title="Copy"
                         >

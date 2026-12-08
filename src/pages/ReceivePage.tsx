@@ -71,7 +71,7 @@ const INITIAL_CHAINS: Record<'solana' | 'base' | 'stellar', Omit<ChainInfo, 'qrR
 const chainIds = ['solana', 'base', 'stellar'] as const
 
 export default function ReceivePage() {
-  const { user: realPrivyUser, login, wallets } = usePrivy()
+  const { user: realPrivyUser, login } = usePrivy()
   const { getBaseWallet, getStellarKeypair, signBaseTransaction } = usePrivyChains()
 
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
@@ -281,7 +281,7 @@ export default function ReceivePage() {
       networkPassphrase: 'Public Global Stellar Network ; September 2015',
     })
       .addOperation(
-        contract.call('deposit_for_burn', [
+        contract.call('deposit_for_burn', ...[
           new Address(stellarKp.publicKey()).toScVal(),
           nativeToScVal(transferAmount, { type: 'i128' }),
           nativeToScVal(CCTP_DOMAIN.Solana, { type: 'u32' }),
@@ -341,7 +341,12 @@ export default function ReceivePage() {
     if (!chains.solana.address) throw new Error('No Solana address')
 
     // Find the Privy Solana wallet for signing
-    const solWallet = (wallets as any[] | undefined)?.find(
+    const allWallets: any[] = []
+    if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
+    if (realPrivyUser?.linkedAccounts) {
+      allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
+    }
+    const solWallet = allWallets.find(
       (w: any) => w.chainType === 'solana' || (w.address && w.address === chains.solana.address)
     )
     if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
@@ -399,7 +404,7 @@ export default function ReceivePage() {
       const evmHex = env.baseUsdcAddress.replace('0x', '')
       sourceTokenBytes = Buffer.from(evmHex, 'hex')
     } else {
-      sourceTokenBytes = StrKey.decodeContract(env.stellarUsdcSac)
+      sourceTokenBytes = Buffer.from(StrKey.decodeContract(env.stellarUsdcSac))
     }
     const sourceTokenBase58 = bs58Encode(sourceTokenBytes)
     const [tokenPair] = PublicKey.findProgramAddressSync(
