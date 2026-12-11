@@ -234,11 +234,6 @@ export default function Dashboard() {
                   Setup ZeroSpend
                 </button>
               )}
-              {isAuthenticated && (
-                <span className="px-2 py-1 rounded bg-green-50 text-xs text-green-600 border border-green-100">
-                  ZeroSpend Active
-                </span>
-              )}
             </div>
           </div>
           {isAuthenticated && !account?.bitnobVirtualAccount?.account_number && (

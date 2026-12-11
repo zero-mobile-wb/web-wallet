@@ -49,6 +49,16 @@ interface ZSUser {
     createdAt: string
   }>
   createdAt: string
+  isMerchant: boolean
+  merchantProfile: {
+    businessName: string
+    category: string
+    categoryOther?: string
+    logoUrl?: string
+    mapPin?: { lat: number; lng: number; address: string }
+    createdAt: string
+    isActive: boolean
+  } | null
 }
 
 interface ZSTransaction {

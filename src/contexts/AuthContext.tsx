@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react'
+import { usePrivy } from '@privy-io/react-auth'
 import { env } from '../lib/env'
+import { mapPrivyUser } from '../lib/privy.tsx'
 import { zerospendApi } from '../services/zerospend'
 
 const ZS = env.zerospendUrl.replace(/\/$/, '')
@@ -38,6 +40,17 @@ export interface ZerospendAccount {
   createdAt: string
   token: string
   needsBitnobMigration: boolean
+  // Merchant fields
+  isMerchant: boolean
+  merchantProfile?: {
+    businessName: string
+    category: string
+    categoryOther?: string
+    logoUrl?: string
+    mapPin?: { lat: number; lng: number; address: string }
+    createdAt: string
+    isActive: boolean
+  } | null
 }
 
 export interface AuthContextValue {
@@ -61,6 +74,8 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const { user: realPrivyUser } = usePrivy()
+  const privyWalletAddress = realPrivyUser ? mapPrivyUser(realPrivyUser)?.walletAddress : undefined
   const [account, setAccount] = useState<ZerospendAccount | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
@@ -95,13 +110,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await fetch(`${ZS}/api/zerospend/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
+      // Link the Privy (Solana) wallet so the server record has it from day one.
+      body: JSON.stringify({ email, walletAddress: privyWalletAddress || undefined }),
     })
     if (!res.ok) {
       const err = await res.json().catch(() => ({}))
       throw new Error(err?.error || 'Registration failed')
     }
-  }, [])
+  }, [privyWalletAddress])
 
   const checkOtp = useCallback(async (email: string, otp: string): Promise<boolean> => {
     const res = await fetch(`${ZS}/api/zerospend/auth/check-otp`, {
@@ -127,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await res.json()
     const token = data.token
     const user = data.user
-    persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user) })
+    persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user), isMerchant: user.isMerchant ?? false, merchantProfile: user.merchantProfile ?? null })
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {
@@ -148,14 +164,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await res.json()
     const token = data.token
     const user = data.user
-    persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user) })
+    persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user), isMerchant: user.isMerchant ?? false, merchantProfile: user.merchantProfile ?? null })
   }, [])
 
   const fetchProfile = useCallback(async (token: string): Promise<ZerospendAccount | null> => {
     try {
       const user = await zerospendApi.me(token)
-      persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user) })
-      return { ...user, token, needsBitnobMigration: computeNeedsMigration(user) }
+      persist({ ...user, token, needsBitnobMigration: computeNeedsMigration(user), isMerchant: user.isMerchant ?? false, merchantProfile: user.merchantProfile ?? null })
+      return { ...user, token, needsBitnobMigration: computeNeedsMigration(user), isMerchant: user.isMerchant ?? false, merchantProfile: user.merchantProfile ?? null }
     } catch (e: any) {
       console.error('[Auth] fetchProfile failed:', e?.message)
       return null

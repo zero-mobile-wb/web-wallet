@@ -10,6 +10,10 @@ import {
   ChevronRight,
   Send,
   Clock,
+  Store,
+  Receipt,
+  CreditCard,
+  List,
 } from 'lucide-react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { usePrivy } from '@privy-io/react-auth'
@@ -22,6 +26,7 @@ interface NavItem {
   href: string
   label: string
   icon: React.ComponentType<{ className?: string }>
+  merchantOnly?: boolean
 }
 
 const NAV: NavItem[] = [
@@ -30,7 +35,16 @@ const NAV: NavItem[] = [
   { href: '/tokens', label: 'Tokens', icon: Wallet },
   { href: '/payout', label: 'Payout', icon: Send },
   { href: '/transactions', label: 'Transactions', icon: FileText },
+  { href: '/merchants', label: 'Merchants', icon: Store },
   { href: '/settings', label: 'Settings', icon: Settings },
+]
+
+const MERCHANT_NAV: NavItem[] = [
+  { href: '/merchant/dashboard', label: 'Dashboard', icon: LayoutDashboard, merchantOnly: true },
+  { href: '/merchant/invoices', label: 'Invoices', icon: Receipt, merchantOnly: true },
+  { href: '/merchant/checkouts', label: 'Checkouts', icon: CreditCard, merchantOnly: true },
+  { href: '/merchant/transactions', label: 'All Transactions', icon: List, merchantOnly: true },
+  { href: '/settings', label: 'Settings', icon: Settings, merchantOnly: true },
 ]
 
 interface Props {
@@ -105,7 +119,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
       </div>
 
       <nav className="p-3 space-y-1">
-        {NAV.map((item) => {
+        {!(account?.isMerchant && account?.merchantProfile?.isActive) && NAV.map((item) => {
           const Icon = item.icon
           return (
             <NavLink
@@ -129,6 +143,42 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
             </NavLink>
           )
         })}
+
+        {/* Merchant section */}
+        {account?.isMerchant && account?.merchantProfile?.isActive && (
+          <>
+            <div className="pt-2 pb-1 px-3">
+              <h3 className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider flex items-center gap-2">
+                <Store className="w-3 h-3" />
+                Merchant
+              </h3>
+            </div>
+            {MERCHANT_NAV.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.href}
+                  to={item.href}
+                  end
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => {
+                    if (mobileOpen) onMobileClose()
+                  }}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                      isActive
+                        ? 'bg-green-800 text-white'
+                        : 'text-gray-600 hover:bg-gray-50 hover:text-black'
+                    }`
+                  }
+                >
+                  <Icon className="w-5 h-5 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </NavLink>
+              )
+            })}
+          </>
+        )}
       </nav>
 
       <div className="mt-auto shrink-0">
@@ -160,11 +210,6 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
                   )}
                 </span>
               </div>
-              {account?.bitnobVirtualAccount?.account_number && (
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <span className="text-[10px] text-green-600 uppercase tracking-wider shrink-0 font-bold">Bitnob VA Active</span>
-                </div>
-              )}
             </div>
           </div>
         )}

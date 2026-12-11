@@ -478,7 +478,7 @@ export default function WalletPage() {
   const estimateTradeFee = (kind: 'onramp' | 'offramp', amount: string | number) => {
     const n = Number(amount) || 0
     if (n <= 0) return 0
-    const rate = kind === 'onramp' ? 0.005 : 0.01
+    const rate = kind === 'onramp' ? 0.05 : 0.10
     return Math.round(n * rate * 100) / 100
   }
   const sendNairaFee = Number(ngnAmount) > 10000 ? 40 : 0
@@ -705,7 +705,7 @@ export default function WalletPage() {
                 }`}
               >
                 {a.icon}
-                <span className="text-[10px] font-semibold leading-none">{a.label}</span>
+                <span className="text-xs font-semibold leading-none">{a.label}</span>
               </button>
             ))}
           </div>
@@ -714,28 +714,28 @@ export default function WalletPage() {
 
         {/* RIGHT — vertical step progress */}
         <div className="bg-white border border-gray-200 rounded-xl p-6">
-          <h3 className="text-sm font-semibold text-gray-700 mb-5">{ACTIONS.find((a) => a.id === active)?.label}</h3>
+          <h3 className="text-lg font-bold text-black mb-5">{ACTIONS.find((a) => a.id === active)?.label}</h3>
           <ol className="relative">
             {flow.map((s, i) => {
               const st = statuses[i] || 'pending'
               return (
-                <li key={s.key} className="relative pl-12 pb-6 last:pb-0">
+                <li key={s.key} className="relative pl-14 pb-6 last:pb-0">
                   {i < flow.length - 1 && (
-                    <span className={`absolute left-[15px] top-8 bottom-0 w-px ${st === 'done' ? 'bg-green-500' : 'bg-gray-200'}`} />
+                    <span className={`absolute left-[17px] top-9 bottom-0 w-px ${st === 'done' ? 'bg-green-500' : 'bg-gray-200'}`} />
                   )}
-                  <span className={`absolute left-0 top-0 w-8 h-8 rounded-full border-2 flex items-center justify-center text-xs font-semibold ${nodeCls(st)}`}>
+                  <span className={`absolute left-0 top-0 w-9 h-9 rounded-full border-2 flex items-center justify-center text-sm font-semibold ${nodeCls(st)}`}>
                     {st === 'done' ? <Check /> : st === 'loading' ? <Spinner /> : st === 'error' ? '!' : i + 1}
                   </span>
                   <div className="pt-1">
-                    <p className={`text-sm font-medium ${st === 'pending' ? 'text-gray-400' : 'text-black'}`}>{s.title}</p>
+                    <p className={`text-base font-semibold ${st === 'pending' ? 'text-gray-500' : 'text-black'}`}>{s.title}</p>
                     {st === 'done' && summaries[i] && (
-                      <p className="text-xs text-gray-600 mt-1">{summaries[i]}</p>
+                      <p className="text-sm text-gray-600 mt-1">{summaries[i]}</p>
                     )}
                     {i === stepIndex && st !== 'loading' && (
                       <div className="mt-3">{renderStepContent(s.key)}</div>
                     )}
                     {i === stepIndex && st === 'loading' && (
-                      <p className="text-xs text-gray-500 mt-2">Working…</p>
+                      <p className="text-sm text-gray-500 mt-2">Working…</p>
                     )}
                   </div>
                 </li>

@@ -130,7 +130,7 @@ export default function ZerospendSetup({ onDone }: Props) {
     try {
       await forgotPasswordCheckOtp(email, otp)
       setForgotStep('reset')
-    } catch (e: any) {
+    } catch {
       setError('Invalid or expired code.')
     } finally {
       setLoading(false)
