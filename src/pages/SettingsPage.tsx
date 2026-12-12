@@ -200,7 +200,7 @@ export default function SettingsPage() {
       const vaRes = await fetch(`${env.zerospendUrl}/api/zerospend/auth/va`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bvn }),
+        body: JSON.stringify({ bvn, date_of_birth: dob }),
       })
       const vaData = await vaRes.json()
       if (!vaRes.ok) throw new Error(vaData?.error || 'VA creation failed')
