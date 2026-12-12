@@ -229,7 +229,12 @@ export default function SettingsPage() {
       const vaRes = await fetch(`${ZS}/api/zerospend/auth/va`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bvn: cleanBvn, date_of_birth: dob }),
+        body: JSON.stringify({
+          bvn: cleanBvn,
+          date_of_birth: dob,
+          first_name: fullName.trim().split(' ')[0],
+          last_name: fullName.trim().split(' ').slice(1).join(' ') || 'User',
+        }),
       })
       const vaData = await vaRes.json().catch(() => ({}))
       if (!vaRes.ok) throw new Error(vaData?.error || `VA creation failed (${vaRes.status})`)
@@ -619,42 +624,29 @@ export default function SettingsPage() {
                 )}
 
                 {migrationStage === 'done' && (
-                  <div className="bg-green-50 border border-green-100 rounded-xl p-6 text-center">
-                    <CheckCircle2 size={40} className="mx-auto text-green-600 mb-3" />
-                    <h4 className="font-semibold text-green-800 mb-1">Migration complete</h4>
-                    <p className="text-xs text-green-600 mb-4">
-                      Virtual account is active.
-                    </p>
-                    {migrationMsg && (
-                      <p className={`text-sm rounded-lg px-3 py-2 mb-4 text-left ${migrationMsg.ok ? 'bg-green-100 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
+                  <div className="py-6 text-center">
+                    <span className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-green-50">
+                      <CheckCircle2 size={28} className="text-green-600" />
+                    </span>
+                    <h4 className="text-base font-semibold text-black">KYC complete</h4>
+                    <p className="mt-1 text-sm text-gray-500">Your Bitnob virtual account is active.</p>
+                    {migrationMsg && !migrationMsg.ok && (
+                      <p className="mx-auto mt-4 max-w-sm rounded-lg bg-amber-50 px-3 py-2 text-left text-sm text-amber-700">
                         {migrationMsg.text}
                       </p>
                     )}
                     {account?.bitnobVirtualAccount?.account_number && (
-                      <div className="bg-white border border-gray-200 rounded-xl p-4 mb-4">
-                        <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Status</p>
-                        <p className="text-xs text-green-700 font-medium mb-2">Active • Deposits handled by Bitnob</p>
-                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
-                          <span className="text-gray-500">Account number</span>
-                          <span className="font-medium text-black truncate">{account.bitnobVirtualAccount.account_number}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
-                          <span className="text-gray-500">Bank</span>
-                          <span className="font-medium text-black">{account.bitnobVirtualAccount.bank_name || 'Bitnob'}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-4 text-sm mb-1">
-                          <span className="text-gray-500">Customer ID</span>
-                          <span className="font-medium text-black truncate">{account.bitnobCustomerId || '—'}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-4 text-sm">
-                          <span className="text-gray-500">Created</span>
-                          <span className="font-medium text-black">{account.bitnobVirtualAccount?.created_at ? new Date(account.bitnobVirtualAccount.created_at).toLocaleDateString() : '—'}</span>
-                        </div>
+                      <div className="mx-auto mt-5 max-w-sm rounded-xl bg-gray-50 px-4 py-3 text-left">
+                        <p className="text-[10px] uppercase tracking-wider text-gray-400">Virtual account number</p>
+                        <p className="mt-0.5 font-mono text-base font-semibold text-black">{account.bitnobVirtualAccount.account_number}</p>
+                        <p className="mt-0.5 text-xs text-gray-500">
+                          {account.bitnobVirtualAccount.bank_name || 'Bitnob'} · receive Naira deposits anytime
+                        </p>
                       </div>
                     )}
                     <button
                       onClick={async () => { setMigrationStage('idle'); await fetchProfile(token!) }}
-                      className="w-full py-3 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900"
+                      className="mx-auto mt-6 block w-full max-w-sm rounded-xl bg-black py-3 text-sm font-medium text-white hover:bg-gray-800"
                     >
                       Done
                     </button>
