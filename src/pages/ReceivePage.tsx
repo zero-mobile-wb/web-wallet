@@ -521,7 +521,7 @@ export default function ReceivePage() {
 
   return (
     <div className="min-h-screen bg-white">
-      <main className="w-full px-6 py-8">
+      <main className="w-full px-4 py-8 sm:px-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
           <div>
             <h1 className="text-2xl font-bold text-black">Receive money</h1>
@@ -541,10 +541,10 @@ export default function ReceivePage() {
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-100">
                   <tr>
-                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Chain</th>
-                    <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Address</th>
-                    <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Balance</th>
-                    <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Actions</th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider sm:px-6">Chain</th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider sm:px-6">Address</th>
+                    <th className="hidden px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider sm:table-cell">Balance</th>
+                    <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider sm:px-6">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -553,26 +553,26 @@ export default function ReceivePage() {
                     const config = CHAIN_CONFIG[chainId]
                     return (
                       <tr key={chainId} className="hover:bg-gray-50 transition-colors">
-                        <td className="px-6 py-4">
+                        <td className="px-4 py-4 sm:px-6">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
+                            <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
                               <img
                                 src={chain.logoUrl}
                                 alt={chain.label}
-                                className="w-6 h-6"
+                                className="w-full h-full rounded-full object-cover"
                                 onError={(e) => { e.currentTarget.style.display = 'none' }}
                               />
                             </div>
-                            <div>
-                              <p className="text-sm font-semibold text-black">{chain.label}</p>
-                              <p className="text-xs text-gray-500 capitalize">{chainId} mainnet</p>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-black truncate">{chain.label}</p>
+                              <p className="text-xs text-gray-500 capitalize truncate">{chainId} mainnet</p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-4 py-4 sm:px-6">
                           {chain.ready ? (
-                            <div className="flex items-center gap-2">
-                              <code className="font-mono text-sm text-gray-900 bg-gray-50 px-2 py-1 rounded max-w-xs truncate block">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <code className="font-mono text-sm text-gray-900 bg-gray-50 px-2 py-1 rounded max-w-[8.5rem] sm:max-w-xs truncate block">
                                 {chain.address}
                               </code>
                               <button
@@ -587,7 +587,7 @@ export default function ReceivePage() {
                             <span className="text-sm text-gray-400 italic">Not connected</span>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-right">
+                        <td className="hidden px-6 py-4 text-right sm:table-cell">
                           {chain.ready ? (
                             <span className="text-sm font-medium text-gray-900 tabular-nums">
                               {parseFloat(chain.balance).toFixed(2)} USDC
@@ -596,7 +596,7 @@ export default function ReceivePage() {
                             <span className="text-sm text-gray-400">—</span>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-right">
+                        <td className="px-4 py-4 text-right sm:px-6">
                           <div className="flex items-center justify-end gap-2">
                             {chain.ready && (
                               <button
@@ -632,11 +632,11 @@ export default function ReceivePage() {
               <div className="bg-white border border-gray-200 rounded-2xl p-6 animate-slide-in">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden" style={{ backgroundColor: CHAIN_CONFIG[showQrPanel].bgColor, borderColor: CHAIN_CONFIG[showQrPanel].borderColor }}>
+                    <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: CHAIN_CONFIG[showQrPanel].bgColor, borderColor: CHAIN_CONFIG[showQrPanel].borderColor }}>
                       <img
                         src={chains[showQrPanel].logoUrl}
                         alt={chains[showQrPanel].label}
-                        className="w-6 h-6"
+                        className="w-full h-full rounded-full object-cover"
                         onError={(e) => { e.currentTarget.style.display = 'none' }}
                       />
                     </div>
@@ -717,11 +717,11 @@ export default function ReceivePage() {
                               : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                           }`}
                         >
-                          <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
+                          <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
                             <img
                               src={chain.logoUrl}
                               alt={chain.label}
-                              className="w-6 h-6"
+                              className="w-full h-full rounded-full object-cover"
                               onError={(e) => { e.currentTarget.style.display = 'none' }}
                             />
                           </div>

@@ -23,8 +23,11 @@ import {
 } from 'lucide-react'
 import { mapPrivyUser, usePrivyAuth } from '../lib/privy.tsx'
 import { env } from '../lib/env'
+import { useLayout } from '../lib/layout'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
+
+const ZS = env.zerospendUrl.replace(/\/$/, '')
 
 const inputCls =
   'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-black focus:outline-none focus:ring-2 focus:ring-black/10'
@@ -85,6 +88,7 @@ export default function SettingsPage() {
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const { account, token, isAuthenticated, fetchProfile, refetchProfile, logout } = useAuth()
+  const { onOpenZerospendSetup } = useLayout()
   const { logout: privyLogout } = usePrivyAuth()
   const navigate = useNavigate()
 
@@ -167,64 +171,98 @@ export default function SettingsPage() {
   const hasBitnobVA = account?.bitnobVirtualAccount?.account_number
 
   const startKYC = () => {
+    if (!fullName.trim() && account?.name) setFullName(account.name)
     setMigrationStage('kyc_form')
     setMigrationMsg(null)
   }
 
   const submitKYC = async () => {
-    if (!/^\d{11}$/.test(bvn)) return setMigrationMsg({ ok: false, text: 'BVN must be 11 digits.' })
+    // Everything is validated BEFORE any API call — a failure after the VA is
+    // created (e.g. missing PIN for migration) leaves a half-done state.
+    if (!token || !isAuthenticated) {
+      return setMigrationMsg({ ok: false, text: 'Set up your ZeroSpend account first, then complete KYC.' })
+    }
+    const cleanBvn = bvn.replace(/\D/g, '')
+    if (!/^\d{11}$/.test(cleanBvn)) return setMigrationMsg({ ok: false, text: 'BVN must be exactly 11 digits.' })
     if (!dob) return setMigrationMsg({ ok: false, text: 'Date of birth is required.' })
-    if (!/^(\+234|0)?[789][01]\d{8}$/.test(phone)) return setMigrationMsg({ ok: false, text: 'Valid Nigerian phone number required.' })
-    if (!fullName.trim()) return setMigrationMsg({ ok: false, text: 'Full name is required.' })
+    const dobDate = new Date(`${dob}T00:00:00`)
+    if (Number.isNaN(dobDate.getTime())) return setMigrationMsg({ ok: false, text: 'Enter a valid date of birth.' })
+    const age = Date.now() - dobDate.getTime()
+    if (age < 18 * 365.25 * 24 * 60 * 60 * 1000) return setMigrationMsg({ ok: false, text: 'You must be at least 18 years old.' })
+    const cleanPhone = phone.replace(/[\s-]/g, '')
+    if (!/^(\+234|0)?[789][01]\d{8}$/.test(cleanPhone)) return setMigrationMsg({ ok: false, text: 'Enter a valid Nigerian phone number (e.g. 08123456789).' })
+    if (!fullName.trim()) return setMigrationMsg({ ok: false, text: 'Full name is required — it must match your BVN record.' })
+    // The VA-issuing account email — must match the authenticated record the
+    // server heals, or Bitnob ends up with a customer under a different email.
+    const email = account?.email || privyUser?.email
+    if (!email) return setMigrationMsg({ ok: false, text: 'No account email found. Log out and back in, then retry.' })
+    if (hasOldVA && !account?.twoFactor?.passkeySet) {
+      if (!account?.twoFactor?.pinSet) {
+        return setMigrationMsg({ ok: false, text: 'Set a 4-digit transaction PIN in the Account tab first — it confirms removing your old VA.' })
+      }
+      if (!/^\d{4}$/.test(pin.replace(/\D/g, ''))) {
+        return setMigrationMsg({ ok: false, text: 'Enter your 4-digit PIN to confirm migration.' })
+      }
+    }
 
-    setMigrationBusy(true); setMigrationMsg(null)
+    setMigrationBusy(true); setMigrationMsg(null); setMigrationStage('processing')
+    let vaCreated = false
     try {
-      // 1. Create Bitnob customer
-      const custRes = await fetch(`${env.zerospendUrl}/api/zerospend/auth/customer`, {
+      // 1. Create/heal the Bitnob customer with BVN + DOB
+      const custRes = await fetch(`${ZS}/api/zerospend/auth/customer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          email: privyUser?.email || account?.email,
+          email,
           first_name: fullName.trim().split(' ')[0],
           last_name: fullName.trim().split(' ').slice(1).join(' ') || 'User',
-          phone_number: phone,
+          phone_number: cleanPhone,
           country: 'NGA',
-          bvn,
+          bvn: cleanBvn,
           date_of_birth: dob,
         }),
       })
-      const custData = await custRes.json()
-      if (!custRes.ok) throw new Error(custData?.error || 'Customer creation failed')
+      const custData = await custRes.json().catch(() => ({}))
+      if (!custRes.ok) throw new Error(custData?.error || `Customer creation failed (${custRes.status})`)
 
-      // 2. Generate Bitnob VA
-      const vaRes = await fetch(`${env.zerospendUrl}/api/zerospend/auth/va`, {
+      // 2. Generate Bitnob VA (server re-heals + verifies BVN/DOB first)
+      const vaRes = await fetch(`${ZS}/api/zerospend/auth/va`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ bvn, date_of_birth: dob }),
+        body: JSON.stringify({ bvn: cleanBvn, date_of_birth: dob }),
       })
-      const vaData = await vaRes.json()
-      if (!vaRes.ok) throw new Error(vaData?.error || 'VA creation failed')
+      const vaData = await vaRes.json().catch(() => ({}))
+      if (!vaRes.ok) throw new Error(vaData?.error || `VA creation failed (${vaRes.status})`)
+      vaCreated = true
 
       // 3. Mark old VA for deletion (migration) — requires 2FA.
       if (hasOldVA) {
-        let twoFactorToken: string
-        if (account?.twoFactor?.passkeySet) {
-          twoFactorToken = (await zerospendApi.authorize2FA(token!, 'passkey')).twoFactorToken || ''
-        } else {
-          if (!pin) throw new Error('Enter your 4-digit PIN to confirm migration.')
-          twoFactorToken = (await zerospendApi.authorize2FA(token!, 'pin', pin)).twoFactorToken || ''
+        try {
+          let twoFactorToken: string
+          if (account?.twoFactor?.passkeySet) {
+            twoFactorToken = (await zerospendApi.authorize2FA(token!, 'passkey')).twoFactorToken || ''
+          } else {
+            twoFactorToken = (await zerospendApi.authorize2FA(token!, 'pin', pin.replace(/\D/g, ''))).twoFactorToken || ''
+          }
+          await zerospendApi.migrateVa(token!, twoFactorToken, account?.virtualAccount?.account_number || '')
+        } catch (e: any) {
+          // VA exists already; don't claim total failure — refresh so the
+          // Bitnob VA shows, and tell the user migration is pending.
+          await refetchProfile()
+          setMigrationStage('done')
+          return setMigrationMsg({ ok: false, text: `Bitnob VA created, but confirming migration failed (${e?.message || 'try again'}). Your old VA is untouched.` })
         }
-        await zerospendApi.migrateVa(token!, twoFactorToken, account?.virtualAccount?.account_number || '')
       }
 
+      await refetchProfile()
       setMigrationStage('done')
       setMigrationMsg({ ok: true, text: 'Bitnob virtual account created and old VA migrated.' })
-      const refreshed = await refetchProfile()
-      if (!refreshed) {
-        setMigrationMsg({ ok: false, text: 'VA created but profile refresh failed. Please refresh the page.' })
-      }
     } catch (e: any) {
-      setMigrationMsg({ ok: false, text: e?.message || 'Migration failed.' })
+      setMigrationStage('kyc_form')
+      setMigrationMsg({ ok: false, text: vaCreated
+        ? `Bitnob VA created, but something failed afterwards (${e?.message || 'please refresh'}).`
+        : e?.message || 'KYC failed. Please try again.' })
+      if (vaCreated) await refetchProfile()
     } finally {
       setMigrationBusy(false)
     }
@@ -234,11 +272,11 @@ export default function SettingsPage() {
     if (!token) return
     setReferralBusy(true); setReferralMsg(null)
     try {
-      const res = await fetch(`${env.zerospendUrl}/api/zerospend/auth/referral/generate`, {
+      const res = await fetch(`${ZS}/api/zerospend/auth/referral/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'Failed to generate referral code')
       setReferralMsg({ ok: true, text: 'Referral code generated.' })
       await fetchProfile(token)
@@ -456,14 +494,28 @@ export default function SettingsPage() {
                       </div>
                     )}
 
-                    {!hasBitnobVA && (
+                    {!hasBitnobVA && isAuthenticated && token && (
                       <button
                         onClick={startKYC}
                         className="w-full py-3.5 rounded-xl border border-gray-200 bg-white text-black font-medium hover:bg-gray-50 flex items-center justify-center gap-2"
                       >
-                        <Loader2 size={16} className="animate-spin" />
+                        <Send size={16} />
                         {hasOldVA ? 'Complete KYC & Migrate VA' : 'Complete KYC & Create Bitnob VA'}
                       </button>
+                    )}
+
+                    {!isAuthenticated && (
+                      <>
+                        <p className="text-sm text-gray-500 mb-3">
+                          Set up your ZeroSpend account first — your Bitnob virtual account is created under that account.
+                        </p>
+                        <button
+                          onClick={onOpenZerospendSetup}
+                          className="w-full py-3.5 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900 flex items-center justify-center gap-2"
+                        >
+                          Set up ZeroSpend
+                        </button>
+                      </>
                     )}
 
                     {migrationMsg && (
@@ -478,7 +530,8 @@ export default function SettingsPage() {
                   <div className="space-y-4">
                     <p className="text-sm font-semibold text-black mb-2">Identity Verification (KYC)</p>
                     <p className="text-xs text-gray-500 mb-4">
-                      Required to create your Bitnob virtual account. BVN, phone, and date of birth are verified with Bitnob.
+                      Required to create your Bitnob virtual account. Your full name and date of birth must
+                      match your BVN record exactly, and you must be 18 or older — Bitnob verifies them as sent.
                     </p>
 
                     <div className="space-y-3">
@@ -494,7 +547,7 @@ export default function SettingsPage() {
                       <input
                         className={inputCls}
                         value={bvn}
-                        onChange={(e) => setBvn(e.target.value)}
+                        onChange={(e) => setBvn(e.target.value.replace(/\D/g, '').slice(0, 11))}
                         placeholder="22200000000"
                         inputMode="numeric"
                         maxLength={11}
@@ -504,6 +557,7 @@ export default function SettingsPage() {
                       <input
                         className={inputCls}
                         type="date"
+                        max={new Date(Date.now() - 18 * 365.25 * 86400000).toISOString().slice(0, 10)}
                         value={dob}
                         onChange={(e) => setDob(e.target.value)}
                       />
@@ -512,9 +566,9 @@ export default function SettingsPage() {
                       <input
                         className={inputCls}
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => setPhone(e.target.value.replace(/[^\d+]/g, '').slice(0, 14))}
                         placeholder="08123456789"
-                        inputMode="numeric"
+                        inputMode="tel"
                       />
 
                       {hasOldVA && !account?.twoFactor?.passkeySet && (
@@ -523,7 +577,7 @@ export default function SettingsPage() {
                           <input
                             className={inputCls}
                             value={pin}
-                            onChange={(e) => setPin(e.target.value)}
+                            onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                             placeholder="••••"
                             type="password"
                             inputMode="numeric"
@@ -532,6 +586,12 @@ export default function SettingsPage() {
                         </>
                       )}
                     </div>
+
+                    {migrationMsg && (
+                      <p className={`text-sm rounded-lg px-3 py-2 ${migrationMsg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
+                        {migrationMsg.text}
+                      </p>
+                    )}
 
                     <button
                       onClick={submitKYC}
@@ -565,6 +625,11 @@ export default function SettingsPage() {
                     <p className="text-xs text-green-600 mb-4">
                       Virtual account is active.
                     </p>
+                    {migrationMsg && (
+                      <p className={`text-sm rounded-lg px-3 py-2 mb-4 text-left ${migrationMsg.ok ? 'bg-green-100 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
+                        {migrationMsg.text}
+                      </p>
+                    )}
                     {account?.bitnobVirtualAccount?.account_number && (
                       <div className="bg-white border border-gray-200 rounded-xl p-4 mb-4">
                         <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Status</p>

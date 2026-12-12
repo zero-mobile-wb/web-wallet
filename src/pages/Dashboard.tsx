@@ -215,15 +215,15 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-white text-black">
-      <main className="w-full px-6 py-6">
+      <main className="w-full px-4 py-6 sm:px-6">
         <div className="mb-8">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
             <div>
               <h1 className="text-2xl font-bold text-black mb-2">Dashboard</h1>
               <p className="text-sm text-gray-500">Welcome back to your Zero Wallet</p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-1 rounded bg-gray-100 text-xs text-gray-600">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="px-2 py-1 rounded bg-gray-100 text-xs text-gray-600 max-w-full truncate">
                 Privy: {privyUser?.email || '—'}
               </span>
           {!isAuthenticated && (
@@ -237,36 +237,38 @@ export default function Dashboard() {
             </div>
           </div>
           {isAuthenticated && !account?.bitnobVirtualAccount?.account_number && (
-            <div className="mt-4 mx-4 md:mx-12 flex flex-col md:flex-row md:items-center md:justify-between gap-4 px-6 py-6 rounded-2xl border border-amber-100 bg-amber-50 text-black shadow-sm">
-              <div className="flex flex-col md:flex-row items-center gap-4">
-                <AlertTriangle size={20} className="text-amber-600 shrink-0" />
+            <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+              <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100">
+                  <AlertTriangle size={20} className="text-amber-600" />
+                </span>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-black truncate">Complete KYC to get a Spend Virtual Account</p>
-                  <p className="text-xs text-gray-600 truncate">
+                  <p className="text-sm font-semibold leading-snug text-black">Complete KYC to get a Spend Virtual Account</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-amber-900/70 sm:text-sm">
                     Verify your identity to receive a Bitnob virtual account for Naira deposits and withdrawals.
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => navigate('/settings?tab=complete-kyc')}
-                className="px-5 py-2 rounded-xl bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 transition-colors shrink-0"
+                className="h-10 w-full shrink-0 rounded-xl bg-amber-600 px-5 text-sm font-medium text-white transition-colors hover:bg-amber-700 sm:w-auto"
               >
                 Complete KYC
               </button>
             </div>
           )}
           {!isAuthenticated && (
-            <div className="mt-4 mx-4 md:mx-12 flex flex-col md:flex-row md:items-center md:justify-between gap-4 px-6 py-6 rounded-2xl border border-green-100 bg-green-50 text-black shadow-sm">
-              <div className="flex flex-col md:flex-row items-center gap-4">
-                <img src={safeImg} alt="Safe" className="w-16 h-16 shrink-0 object-contain" />
+            <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-green-100 bg-green-50 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+              <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-4">
+                <img src={safeImg} alt="Safe" className="h-11 w-11 shrink-0 rounded-full object-cover sm:h-14 sm:w-14" />
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-black truncate">Set up your ZeroSpend account</p>
-                  <p className="text-xs text-gray-600 truncate">Connect ZeroSpend to send, receive and hold Naira.</p>
+                  <p className="text-sm font-semibold leading-snug text-black">Set up your ZeroSpend account</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-green-900/70 sm:text-sm">Connect ZeroSpend to send, receive and hold Naira.</p>
                 </div>
               </div>
               <button
                 onClick={onOpenZerospendSetup}
-                className="px-5 py-2 rounded-xl bg-primary text-white text-sm font-medium hover:bg-primary/90 transition-colors shrink-0"
+                className="h-10 w-full shrink-0 rounded-xl bg-primary px-5 text-sm font-medium text-white transition-colors hover:bg-primary/90 sm:w-auto"
               >
                 Set up account
               </button>
