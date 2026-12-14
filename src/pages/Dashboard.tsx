@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle } from 'lucide-react'
-import { mapPrivyUser } from '../lib/privy.tsx'
+import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { useLayout } from '../lib/layout'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
@@ -45,7 +45,7 @@ export default function Dashboard() {
   const [tokenBalances, setTokenBalances] = useState<TokenBalance[]>([])
   const [web3Txs, setWeb3Txs] = useState<TxRow[]>([])
   const [virtualTxs, setVirtualTxs] = useState<TxRow[]>([])
-  const [prices, setPrices] = useState({ usdc: 1, usdt: 1 })
+  const [prices, setPrices] = useState({ usdc: 1, usdt: 1, sol: 0 })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -76,9 +76,20 @@ export default function Dashboard() {
             }
           }
 
-          const walletAddress = privyUser?.walletAddress || account?.walletAddress
+          // Only query Solana RPC with a real Solana address — a stale EVM
+          // address saved earlier would silently return zero everything.
+          const walletAddress = isSolanaAddress(privyUser?.walletAddress)
+            ? privyUser!.walletAddress
+            : isSolanaAddress(account?.walletAddress)
+              ? account!.walletAddress
+              : undefined
           if (walletAddress) {
-            const balances = await solanaApi.getTokenBalances(walletAddress)
+            // Balances and activity in parallel — a slow token-account call
+            // must not block the activity list (and vice versa).
+            const [balances, activity] = await Promise.all([
+              solanaApi.getTokenBalances(walletAddress),
+              solanaApi.getRecentActivity(walletAddress, 10),
+            ])
             const tokenList: TokenBalance[] = []
             for (const b of balances) {
               const logo = solanaApi.getTokenLogo(b.mint)
@@ -89,11 +100,8 @@ export default function Dashboard() {
                 amount: b.amount,
               })
             }
-            if (mounted) setTokenBalances(tokenList)
-
-            // Top 6 on-chain activities (send / receive SOL, USDC, USDT)
-            const activity = await solanaApi.getRecentActivity(walletAddress, 6)
             if (mounted) {
+              setTokenBalances(tokenList)
               setWeb3Txs(activity.map((a: ActivityItem) => ({
                 label: a.label,
                 amount: a.amount,
@@ -140,7 +148,7 @@ export default function Dashboard() {
               }
               virtual.push(row)
             }
-            setVirtualTxs(virtual.slice(0, 6))
+            setVirtualTxs(virtual.slice(0, 10))
           }
 
           // Bitnob VA transactions — deposits and withdrawals, merged with
@@ -169,7 +177,7 @@ export default function Dashboard() {
                   })
                   return deduped
                     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                    .slice(0, 6)
+                    .slice(0, 10)
                 })
               }
             } catch { /* best-effort */ }
@@ -208,7 +216,7 @@ export default function Dashboard() {
   const usdtLogo = tokenBalances.find(t => t.symbol === 'USDT')?.logoURI || COINGECKO_LOGOS.USDT
   const totalUsd = usdcBalance * prices.usdc + usdtBalance * prices.usdt
 
-  const chartData = [...web3Txs, ...virtualTxs].slice(0, 6).map((t, i) => ({
+  const chartData = [...web3Txs, ...virtualTxs].slice(0, 10).map((t, i) => ({
     value: Number(t.amount.replace(/[^0-9.]/g, '')) || 0,
     label: `T${i + 1}`,
   }))

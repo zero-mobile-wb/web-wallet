@@ -1,25 +1,54 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { usePrivy } from '@privy-io/react-auth'
 import { useAuth } from '../contexts/AuthContext'
+import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { zerospendApi } from '../services/zerospend'
+import { solanaApi } from '../services/solana'
 import { Clock, Send, ArrowLeftRight } from 'lucide-react'
 
-type TxKind = 'onramp' | 'offramp' | 'send' | 'card' | 'va'
+type TxKind = 'onramp' | 'offramp' | 'send' | 'card' | 'va' | 'onchain'
 
 export default function TransactionsPage() {
-  const { token } = useAuth()
+  const { token, account } = useAuth()
+  const { user: realPrivyUser } = usePrivy()
+  const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
+  const address = isSolanaAddress(privyUser?.walletAddress)
+    ? privyUser!.walletAddress!
+    : isSolanaAddress(account?.walletAddress)
+      ? account!.walletAddress!
+      : ''
   const navigate = useNavigate()
   const [transactions, setTransactions] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<TxKind | 'all'>('all')
 
   useEffect(() => {
-    if (!token) return
     const load = async () => {
       try {
         setLoading(true)
-        const txs = await zerospendApi.transactions(token, 100)
-        setTransactions(txs)
+        const [serverTxs, onchain] = await Promise.all([
+          token
+            ? zerospendApi.transactions(token, 100).catch(() => [] as any[])
+            : Promise.resolve([] as any[]),
+          address
+            ? solanaApi.getRecentActivity(address, 30).catch(() => [] as any[])
+            : Promise.resolve([] as any[]),
+        ])
+        const onchainTxs = (onchain as any[]).map((a: any) => ({
+          reference: a.signature ? `${a.signature.slice(0, 8)}…${a.signature.slice(-8)}` : 'onchain',
+          kind: 'onchain',
+          label: a.label,
+          direction: a.type === 'in' ? 'in' : 'out',
+          amount: a.amount,
+          onchain: true,
+          status: 'completed',
+          createdAt: a.date,
+        }))
+        const merged = [...serverTxs, ...onchainTxs].sort(
+          (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        )
+        setTransactions(merged)
       } catch (e: any) {
         console.error('[Transactions] Load failed:', e?.message)
       } finally {
@@ -31,11 +60,18 @@ export default function TransactionsPage() {
     const onFocus = () => { load() }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [token])
+  }, [token, address])
 
   const filtered = filter === 'all'
     ? transactions
-    : transactions.filter((t: any) => t.kind === filter)
+    : transactions.filter((t: any) => {
+        if (t.kind === filter) return true
+        if (t.onchain) {
+          if (filter === 'send') return t.direction === 'out'
+          if (filter === 'onramp') return t.direction === 'in'
+        }
+        return false
+      })
 
   const kindLabel = (k: TxKind | string, tx?: any) => {
     switch (k) {
@@ -44,6 +80,7 @@ export default function TransactionsPage() {
       case 'send': return 'NGN Sent'
       case 'card': return 'Card'
       case 'va': return 'NGN Received (Bitnob VA)'
+      case 'onchain': return tx?.label || 'On-chain'
       default: return k
     }
   }
@@ -55,6 +92,7 @@ export default function TransactionsPage() {
       case 'send': return 'bg-amber-50 text-amber-700 border-amber-100'
       case 'card': return 'bg-purple-50 text-purple-700 border-purple-100'
       case 'va': return 'bg-green-50 text-green-700 border-green-100'
+      case 'onchain': return 'bg-sky-50 text-sky-700 border-sky-100'
       default: return 'bg-gray-50 text-gray-700 border-gray-100'
     }
   }
@@ -66,7 +104,7 @@ export default function TransactionsPage() {
     <main className="w-full px-4 md:px-6 py-6">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-black mb-1">Transaction History</h1>
-        <p className="text-sm text-gray-500">View all your ZeroSpend transactions</p>
+        <p className="text-sm text-gray-500">View all your Naira and on-chain transactions</p>
       </div>
 
       {/* Filters */}
@@ -168,7 +206,9 @@ export default function TransactionsPage() {
                       </span>
                     </td>
                     <td className="px-6 py-3 text-sm font-medium whitespace-nowrap">
-                      {isIn ? '+' : '-'}{isIn ? '' : ''}₦{Number(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {tx.onchain
+                        ? <>{isIn ? '+' : '-'}{tx.amount}</>
+                        : <>{isIn ? '+' : '-'}{isIn ? '' : ''}₦{Number(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</>}
                     </td>
                     <td className="px-6 py-3 text-sm whitespace-nowrap">
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${

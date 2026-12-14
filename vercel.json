@@ -1,5 +1,8 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/solana-rpc", "destination": "https://api.mainnet-beta.solana.com" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
 }

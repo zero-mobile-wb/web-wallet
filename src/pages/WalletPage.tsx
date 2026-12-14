@@ -6,7 +6,7 @@ import {
   createAssociatedTokenAccountInstruction,
   createTransferInstruction,
 } from '@solana/spl-token'
-import { mapPrivyUser } from '../lib/privy.tsx'
+import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
@@ -113,7 +113,12 @@ export default function WalletPage() {
   const { account, token, isAuthenticated, fetchProfile } = useAuth()
   const { wallets } = useWallets()
   const privyAddress = privyUser?.walletAddress || ''
-  const address = privyAddress || account?.walletAddress || ''
+  // Never query/sign with a non-Solana (e.g. stale EVM) address.
+  const address = isSolanaAddress(privyAddress)
+    ? privyAddress
+    : isSolanaAddress(account?.walletAddress)
+      ? account!.walletAddress!
+      : ''
 
   const [active, setActive] = useState<Action>('offramp')
   const [menuOpen, setMenuOpen] = useState(false)

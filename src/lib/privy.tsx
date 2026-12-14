@@ -90,7 +90,7 @@ function PrivyInner({ children }: { children: ReactNode }) {
   }, [realPrivy.user])
 
   const login = useCallback(async (onComplete?: () => void) => {
-    await realPrivy.login({ loginMethods: ['email'] })
+    await realPrivy.login({ loginMethods: ['email'], walletChainType: 'solana-only' })
     const u = refreshUser()
     setUser(u)
     onComplete?.()
@@ -172,14 +172,25 @@ export function mapPrivyUser(realUser: any): PrivyUser | null {
 
   const allWallets = collectWallets(realUser, [])
 
-  const solanaWallet = findWallet(allWallets, isSolana)
+  // Prefer the embedded (Privy-managed) Solana wallet over any linked external
+  // Solana wallet, and NEVER fall back to the primary/EVM wallet address:
+  // querying Solana RPC with a 0x… address silently returns zero balances.
+  const solanaWallets = allWallets.filter((w: any) => isSolana(w) && isSolanaAddress(w.address))
+  const solanaWallet =
+    solanaWallets.find((w: any) => w.walletClientType === 'privy') || solanaWallets[0] || null
   const baseWallet = findWallet(allWallets, isBase)
 
   return {
     id: realUser.id,
     email,
-    walletAddress: solanaWallet?.address || realUser.wallet?.address || '',
+    walletAddress: solanaWallet?.address || '',
     baseAddress: baseWallet?.address || '',
     stellarAddress: '',
   }
+}
+
+// Base58 (32–44 chars, no 0/O/I/l) — distinguishes Solana addresses from
+// EVM 0x… addresses that may be stale-saved on the ZeroSpend record.
+export function isSolanaAddress(addr: unknown): boolean {
+  return typeof addr === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
-import { mapPrivyUser } from '../lib/privy.tsx'
+import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { solanaApi } from '../services/solana'
 
@@ -30,7 +30,11 @@ export default function TokensPage() {
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const { account } = useAuth()
-  const address = privyUser?.walletAddress || account?.walletAddress || ''
+  const address = isSolanaAddress(privyUser?.walletAddress)
+    ? privyUser!.walletAddress!
+    : isSolanaAddress(account?.walletAddress)
+      ? account!.walletAddress!
+      : ''
 
   const [sol, setSol] = useState(0)
   const [tokens, setTokens] = useState<Token[]>([])
