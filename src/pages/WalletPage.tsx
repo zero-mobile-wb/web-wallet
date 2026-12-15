@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { usePrivy, useWallets } from '@privy-io/react-auth'
+import { usePrivy } from '@privy-io/react-auth'
 import { Connection, PublicKey, Transaction, SystemProgram } from '@solana/web3.js'
 import {
   getAssociatedTokenAddress,
@@ -111,7 +111,6 @@ export default function WalletPage() {
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const { account, token, isAuthenticated, fetchProfile } = useAuth()
-  const { wallets } = useWallets()
   const privyAddress = privyUser?.walletAddress || ''
   // Never query/sign with a non-Solana (e.g. stale EVM) address.
   const address = isSolanaAddress(privyAddress)
@@ -385,7 +384,8 @@ export default function WalletPage() {
   // ── Offramp ──────────────────────────────────────────────────
   const createOfframp = async () => {
     if (!token || !isAuthenticated) return setMsg({ ok: false, text: 'Set up ZeroSpend first.' })
-    setBusy(true); setMsg(null); setStatus(3, 'loading')
+    if (!accountNumber || !bankCode) return setMsg({ ok: false, text: 'Enter bank account details first.' })
+    setBusy(true); setMsg(null); setStatus(2, 'loading')
     try {
       const { twoFactorToken: tf } = await zerospendApi.authorize2FA(token, 'pin', pin)
       setTwoFactorToken(tf)
@@ -401,7 +401,8 @@ export default function WalletPage() {
       setPin('')
       goTo(3)
     } catch (e: any) {
-      setStatus(2, 'error'); setMsg({ ok: false, text: e?.message || 'Could not create offramp' })
+      const errMsg = e?.response?.data?.details?.message || e?.response?.data?.details?.error || e?.message || 'Could not create offramp'
+      setStatus(2, 'error'); setMsg({ ok: false, text: errMsg })
     } finally { setBusy(false) }
   }
 
@@ -424,9 +425,18 @@ export default function WalletPage() {
       tx.feePayer = owner
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
-      const wallet: any = wallets.find((w: any) => w.address === address) || wallets[0]
-      if (!wallet) throw new Error('No wallet connected')
-      const signed = await wallet.signTransaction(tx)
+      // Find the Privy Solana wallet for signing (same pattern as ReceivePage)
+      const allWallets: any[] = []
+      if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
+      if (realPrivyUser?.linkedAccounts) {
+        allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
+      }
+      const solWallet = allWallets.find(
+        (w: any) => w.chainType === 'solana' || (w.address && w.address === privyAddress)
+      )
+      if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
+
+      const signed = await solWallet.signTransaction(tx)
       setStatus(4, 'done')
 
       setStatus(5, 'loading')
@@ -488,9 +498,18 @@ export default function WalletPage() {
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
       setStatus(2, 'loading')
-      const wallet: any = wallets.find((w: any) => w.address === address) || wallets[0]
-      if (!wallet) throw new Error('No wallet connected')
-      const signed = await wallet.signTransaction(tx)
+      // Find the Privy Solana wallet for signing (same pattern as ReceivePage)
+      const allWallets: any[] = []
+      if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
+      if (realPrivyUser?.linkedAccounts) {
+        allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
+      }
+      const solWallet = allWallets.find(
+        (w: any) => w.chainType === 'solana' || (w.address && w.address === privyAddress)
+      )
+      if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
+
+      const signed = await solWallet.signTransaction(tx)
       setStatus(2, 'done')
 
       setStatus(3, 'loading')
