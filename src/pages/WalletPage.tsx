@@ -59,10 +59,10 @@ const FLOWS: Record<Action, { key: string; title: string }[]> = {
   ],
   offramp: [
     { key: 'quote', title: 'Get quote' },
-    { key: 'account', title: 'Provide account number' },
-    { key: 'review', title: 'Review destination' },
-    { key: 'create', title: 'Get deposit address' },
-    { key: 'send', title: 'Send USDC & verify' },
+    { key: 'account', title: 'Bank account' },
+    { key: 'create', title: 'Deposit address' },
+    { key: 'send', title: 'Pay from wallet' },
+    { key: 'verify', title: 'Verifying' },
     { key: 'done', title: 'Complete' },
   ],
   receive: [{ key: 'open', title: 'Open receive' }],
@@ -405,6 +405,41 @@ export default function WalletPage() {
     } finally { setBusy(false) }
   }
 
+  const sendOfframpFromWallet = async () => {
+    if (!privyAddress) return setMsg({ ok: false, text: 'No Privy Solana wallet connected.' })
+    if (!deposit.address) return setMsg({ ok: false, text: 'No deposit address. Create offramp first.' })
+    setBusy(true); setMsg(null); setStatus(4, 'loading')
+    try {
+      const connection = new Connection(RPC, 'confirmed')
+      const owner = new PublicKey(privyAddress)
+      const dest = new PublicKey(deposit.address)
+      const mint = new PublicKey(asset === 'USDC' ? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')
+      const fromAta = await getAssociatedTokenAddress(mint, owner)
+      const toAta = await getAssociatedTokenAddress(mint, dest)
+      const toInfo = await connection.getAccountInfo(toAta)
+      const tx = new Transaction()
+      if (!toInfo) tx.add(createAssociatedTokenAccountInstruction(owner, toAta, dest, mint))
+      const decimals = asset === 'USDC' ? 6 : 6
+      tx.add(createTransferInstruction(fromAta, toAta, owner, Math.round(Number(tradeAmount) * 10 ** decimals)))
+      tx.feePayer = owner
+      tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
+
+      const wallet: any = wallets.find((w: any) => w.address === address) || wallets[0]
+      if (!wallet) throw new Error('No wallet connected')
+      const signed = await wallet.signTransaction(tx)
+      setStatus(4, 'done')
+
+      setStatus(5, 'loading')
+      const sig = await connection.sendRawTransaction(signed.serialize())
+      setStatus(5, 'done')
+      setSummaries((s) => ({ ...s, 5: <span className="font-mono">{sig.slice(0, 8)}…</span> }))
+      setMsg({ ok: true, text: `Sent ${tradeAmount} ${asset}. Verifying…` })
+      setTimeout(() => verifyOfframp(), 2000)
+    } catch (e: any) {
+      setStatus(4, 'error'); setMsg({ ok: false, text: e?.message || 'Send failed' })
+    } finally { setBusy(false) }
+  }
+
   const verifyOfframp = async () => {
     setBusy(true); setMsg(null); setStatus(4, 'loading')
     try {
@@ -623,49 +658,67 @@ export default function WalletPage() {
             <button onClick={createOfframp} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Creating…' : 'Get Deposit Address'}</button>
           </>
         )
-      case 'pay':
-        return (
-          <>
-            {deposit.account_number && (
-              <div className="mb-3 p-3 rounded-lg bg-gray-50 border border-gray-100 text-xs text-gray-600">
-                <p className="text-[10px] uppercase tracking-wider text-gray-400">Pay to</p>
-                <p className="text-sm font-semibold text-black">{deposit.bank_name || 'Flipeet'}</p>
-                <p className="font-mono text-black">{deposit.account_number}</p>
-              </div>
-            )}
-            <p className="text-xs text-gray-500 mb-3">Pay from your ZeroSpend Naira balance, or transfer from any Nigerian bank to the account above.</p>
-            <button onClick={payFromBalance} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Paying…' : `Pay ₦${Number(tradeAmount).toLocaleString()} from balance`}</button>
-          </>
-        )
-      case 'account':
-        return (
-          <>
-            <Field label="Account Number"><input className={inputCls} value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} placeholder="0123456789" inputMode="numeric" /></Field>
-            <Field label="Bank">
-              <button type="button" onClick={() => { setBankSearch(''); setBankModalOpen(true) }} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
-            </Field>
-            {resolving ? (
-              <p className="text-xs text-gray-500 mb-3">Resolving account…</p>
-            ) : accountName ? (
-              <p className="text-xs text-gray-600 mb-3">Account name: <span className="font-semibold text-black">{accountName}</span></p>
-            ) : accountNumber.length === 10 && bankCode ? (
-              <p className="text-xs text-red-500 mb-3">Could not resolve account name.</p>
-            ) : null}
-            <button onClick={() => goTo(2)} disabled={!accountName} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">Continue</button>
-          </>
-        )
       case 'send':
+        if (active === 'onramp') {
+          return (
+            <>
+              {deposit.account_number && (
+                <div className="mb-3 p-3 rounded-lg bg-gray-50 border border-gray-100 text-xs text-gray-600">
+                  <p className="text-[10px] uppercase tracking-wider text-gray-400">Pay to</p>
+                  <p className="text-sm font-semibold text-black">{deposit.bank_name || 'Flipeet'}</p>
+                  <p className="font-mono text-black">{deposit.account_number}</p>
+                </div>
+              )}
+              <p className="text-xs text-gray-500 mb-3">Pay from your ZeroSpend Naira balance, or transfer from any Nigerian bank to the account above.</p>
+              <button onClick={payFromBalance} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Paying…' : `Pay ₦${Number(tradeAmount).toLocaleString()} from balance`}</button>
+            </>
+          )
+        }
+        // Offramp — Pay from wallet
         return (
           <>
             {deposit.address && (
               <div className="mb-3 p-3 rounded-lg bg-gray-50 border border-gray-100 text-xs text-gray-600 break-all">
-                <p className="text-[10px] uppercase tracking-wider text-gray-400">Send {tradeAmount} {asset} to</p>
-                <p className="font-mono text-black">{deposit.address}</p>
+                <p className="text-[10px] uppercase tracking-wider text-gray-400">Deposit address</p>
+                <div className="flex items-center gap-2">
+                  <p className="font-mono text-black flex-1 min-w-0 truncate">{deposit.address}</p>
+                  <button
+                    onClick={() => { if (deposit.address) { navigator.clipboard.writeText(deposit.address); setMsg({ ok: true, text: 'Address copied' }) } }}
+                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-100 shrink-0"
+                    type="button"
+                  >
+                    Copy
+                  </button>
+                </div>
               </div>
             )}
-            <button onClick={verifyOfframp} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Verifying…' : 'I have sent the USDC'}</button>
+            <p className="text-xs text-gray-500 mb-2">
+              Your {asset} balance: <span className="font-semibold text-black">
+                {tokens.find(t => t.symbol === asset)?.amount.toLocaleString() || '0'} {asset}
+              </span>
+            </p>
+            <p className="text-xs text-gray-500 mb-3">
+              Fee: <span className="font-semibold text-black">
+                {Number(tradeAmount) * 0.01} {asset} (≈ ₦{rate ? (Number(tradeAmount) * 0.01 * rate).toLocaleString(undefined, {minimumFractionDigits: 0}) : '—'})
+              </span> — collected from the Naira payout.
+            </p>
+            <button onClick={sendOfframpFromWallet} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">
+              {busy ? 'Sending…' : `Pay ${tradeAmount} {asset} from wallet`}
+            </button>
           </>
         )
+      case 'verify':
+        if (active === 'offramp') {
+          return (
+            <>
+              <p className="text-xs text-gray-500 mb-3">Verifying the transaction on-chain and confirming Naira payout…</p>
+              <button onClick={verifyOfframp} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">
+                {busy ? 'Verifying…' : 'Check Status'}
+              </button>
+            </>
+          )
+        }
+        return null
       case 'prepare':
         return (
           <>
