@@ -95,7 +95,20 @@ async function json<T>(res: Response): Promise<T> {
     body = await res.json()
   } catch {}
   if (!res.ok) {
-    throw new Error(body?.error || body?.message || `Request failed (${res.status})`)
+    // Prefer the specific message over the generic error label: backend 500s
+    // are {error:'Backend Error', message:<real cause>} and Flipeet failures
+    // nest their reason under details.data.message. Previously
+    // body.error won, so every failure rendered as just "Backend Error".
+    const msg =
+      body?.details?.data?.message ||
+      body?.details?.message ||
+      body?.message ||
+      body?.error ||
+      `Request failed (${res.status})`
+    const err = new Error(msg) as Error & { status?: number; body?: any }
+    err.status = res.status
+    err.body = body
+    throw err
   }
   return body
 }

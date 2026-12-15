@@ -1,16 +1,19 @@
 import { useState } from 'react'
-import TransactionRow from './TransactionRow'
-import type { TxRow } from '../../pages/Dashboard'
+import TransactionsTable from '../TransactionsTable'
+import type { UnifiedTx } from '../../lib/transactionRows'
 
 type Tab = 'web3' | 'virtual'
 
 interface Props {
-  web3Txs: TxRow[]
-  virtualTxs: TxRow[]
+  web3Txs: UnifiedTx[]
+  virtualTxs: UnifiedTx[]
 }
 
+// Dashboard "Recent Transactions" — same table (Reference/Type/Direction/
+// Amount/Status/Date) as the /transactions page, for both the Web3 and
+// Virtual Account (onramp/offramp/VA/send) tabs.
 export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
-  const [tab, setTab] = useState<Tab>('web3')
+  const [tab, setTab] = useState<Tab>('virtual')
 
   const rows = tab === 'web3' ? web3Txs : virtualTxs
   const emptyLabel = tab === 'web3' ? 'No on-chain activity yet' : 'No virtual account activity yet'
@@ -41,16 +44,7 @@ export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
 
       <div className="max-h-[400px] overflow-y-auto">
         {rows.length > 0 ? (
-          rows.map((r, i) => (
-            <TransactionRow
-              key={i}
-              label={r.label}
-              amount={r.amount}
-              type={r.type}
-              date={r.date}
-              sublabel={r.sublabel}
-            />
-          ))
+          <TransactionsTable rows={rows} />
         ) : (
           <div className="text-xs text-gray-500 text-center py-10">{emptyLabel}</div>
         )}

@@ -10,6 +10,13 @@ import { solanaApi, coingeckoApi, type ActivityItem } from '../services/solana'
 import WalletBalanceCard from '../components/dashboard/WalletBalanceCard'
 import NairaBalanceCard from '../components/dashboard/NairaBalanceCard'
 import TransactionTable from '../components/dashboard/TransactionTable'
+import {
+  type UnifiedTx,
+  serverTxToUnified,
+  vaTxToUnified,
+  onchainToUnified,
+  mergeUnified,
+} from '../lib/transactionRows'
 import safeImg from '../assets/safe.png'
 import ActivityChart from '../components/dashboard/ActivityChart'
 import DashboardSkeleton from '../components/dashboard/DashboardSkeleton'
@@ -21,13 +28,7 @@ type TokenBalance = {
   amount: number
 }
 
-export type TxRow = {
-  label: string
-  amount: string
-  type: 'in' | 'out'
-  date: string
-  sublabel?: string
-}
+export type TxRow = UnifiedTx
 
 const COINGECKO_LOGOS = {
   USDC: 'https://assets.coingecko.com/coins/images/6319/large/USD_Coin_icon.png',
@@ -102,85 +103,26 @@ export default function Dashboard() {
             }
             if (mounted) {
               setTokenBalances(tokenList)
-              setWeb3Txs(activity.map((a: ActivityItem) => ({
-                label: a.label,
-                amount: a.amount,
-                type: a.type,
-                date: a.date,
-                sublabel: a.signature ? `${a.signature.slice(0, 4)}…${a.signature.slice(-4)}` : undefined,
-              })))
+              setWeb3Txs(activity.map((a: ActivityItem) => onchainToUnified(a)))
             }
           }
 
-          const serverTxs = await zerospendApi.transactions(token, 50)
+          // Virtual Account tab: server ledger (onramp/offramp/send/va/card)
+          // merged with live Bitnob VA transactions, deduped by reference —
+          // rendered with the same table + statuses as /transactions.
+          const [serverTxs, vaTxs] = await Promise.all([
+            zerospendApi.transactions(token, 50).catch(() => [] as any[]),
+            profile?.bitnobVirtualAccount?.account_number
+              ? zerospendApi.vaTransactions(token, 20).catch(() => [] as any[])
+              : Promise.resolve([] as any[]),
+          ])
           if (mounted) {
-            const virtual: TxRow[] = []
-            for (const t of serverTxs) {
-              const amountStr = t.amount != null
-                ? `${t.currency === 'NGN' ? '₦' : ''}${Number(t.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}${t.currency && t.currency !== 'NGN' ? ` ${t.currency}` : ''}`
-                : '—'
-              const row: TxRow = {
-                label: '',
-                amount: amountStr,
-                type: t.direction === 'in' ? 'in' : 'out',
-                date: t.createdAt,
-              }
-              switch (t.kind) {
-                case 'onramp':
-                  row.label = `Deposit ${t.asset?.toUpperCase() || 'NGN'}`
-                  break
-                case 'offramp':
-                  row.label = t.asset === 'NGN' ? 'Withdrawn from Virtual Account' : `Offramp ${t.asset?.toUpperCase() || 'USDC'}`
-                  break
-                case 'va':
-                  row.label = 'NGN Received (Bitnob VA)'
-                  row.sublabel = t.reference || t.details?.accountNumber || undefined
-                  break
-                case 'send':
-                  row.label = t.details?.bankName ? `To ${t.details.bankName}` : 'NGN Transfer'
-                  row.sublabel = t.details?.accountNumber || undefined
-                  break
-                case 'card':
-                  row.label = t.direction === 'in' ? 'Card Top-up' : 'Card Spend'
-                  break
-                default:
-                  row.label = t.kind.charAt(0).toUpperCase() + t.kind.slice(1)
-              }
-              virtual.push(row)
-            }
-            setVirtualTxs(virtual.slice(0, 10))
-          }
-
-          // Bitnob VA transactions — deposits and withdrawals, merged with
-          // server transactions and sorted by date so the latest always shows.
-          if (profile && profile.bitnobVirtualAccount?.account_number) {
-            try {
-              const vaTxs = await zerospendApi.vaTransactions(token, 20)
-              if (mounted) {
-                const vaRows: TxRow[] = vaTxs.map((t: any) => {
-                  const isDebit = String(t.type || '').toLowerCase() === 'debit' || String(t.type || '').toLowerCase() === 'withdrawal'
-                  return {
-                    label: isDebit ? 'Withdrawn from Virtual Account' : 'NGN Received (Bitnob VA)',
-                    amount: `₦${Number(t.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-                    type: isDebit ? 'out' : 'in',
-                    date: t.createdAt,
-                    sublabel: t.reference || profile.bitnobVirtualAccount?.account_number || undefined,
-                  }
-                })
-                setVirtualTxs(prev => {
-                  const combined = [...prev, ...vaRows]
-                  const seen = new Set<string>()
-                  const deduped = combined.filter(r => {
-                    if (!r.sublabel || seen.has(r.sublabel)) return false
-                    seen.add(r.sublabel)
-                    return true
-                  })
-                  return deduped
-                    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                    .slice(0, 10)
-                })
-              }
-            } catch { /* best-effort */ }
+            setVirtualTxs(
+              mergeUnified(
+                (serverTxs as any[]).map(serverTxToUnified),
+                (vaTxs as any[]).map(vaTxToUnified),
+              ).slice(0, 10)
+            )
           }
         }
 
@@ -217,7 +159,7 @@ export default function Dashboard() {
   const totalUsd = usdcBalance * prices.usdc + usdtBalance * prices.usdt
 
   const chartData = [...web3Txs, ...virtualTxs].slice(0, 10).map((t, i) => ({
-    value: Number(t.amount.replace(/[^0-9.]/g, '')) || 0,
+    value: Number(String(t.amountText).replace(/[^0-9.]/g, '')) || 0,
     label: `T${i + 1}`,
   }))
 

@@ -6,7 +6,7 @@ import {
   createAssociatedTokenAccountInstruction,
   createTransferInstruction,
 } from '@solana/spl-token'
-import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
+import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
@@ -109,6 +109,7 @@ function TokenLogo({ symbol, size = 16 }: { symbol: string; size?: number }) {
 
 export default function WalletPage() {
   const { user: realPrivyUser } = usePrivy()
+  const { signSolanaTransaction } = usePrivyChains()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const { account, token, isAuthenticated, fetchProfile } = useAuth()
   const privyAddress = privyUser?.walletAddress || ''
@@ -226,7 +227,20 @@ export default function WalletPage() {
   useEffect(() => {
     let mounted = true
     zerospendApi.banks().then((list) => {
-      if (mounted) setBanks(list.map((b: any) => ({ name: b.name, code: b.code })))
+      if (!mounted) return
+      // The bank list can contain the same code twice (React key warning);
+      // dedupe by code+name, keeping the first occurrence.
+      const seen = new Set<string>()
+      setBanks(
+        list
+          .map((b: any) => ({ name: b.name, code: b.code }))
+          .filter((b: { name: string; code: string }) => {
+            const k = `${b.code}:${b.name}`
+            if (seen.has(k)) return false
+            seen.add(k)
+            return true
+          })
+      )
     }).catch(() => {})
     return () => { mounted = false }
   }, [])
@@ -391,7 +405,17 @@ export default function WalletPage() {
       setTwoFactorToken(tf)
       const res: any = await zerospendApi.offrampInitialize(token, tf, {
         amount: Number(tradeAmount), asset: asset.toLowerCase(), network: 'solana', currency: 'NGN', country: 'NG',
-        beneficiary: { account_number: accountNumber, bank_code: bankCode },
+        // Match the mobile flow: send the resolved account holder name and
+        // channel/reason instead of relying on backend defaults ('ZerooUser').
+        beneficiary: {
+          holder_type: 'INDIVIDUAL',
+          holder_name: accountName || 'ZerooUser',
+          account_number: accountNumber,
+          bank_code: bankCode,
+        },
+        channel: 'BANK',
+        reason: 'OTHER',
+        email: account?.email,
       })
       const d = res?.data?.data?.deposit ?? res?.deposit ?? {}
       const ref = res?.data?.data?.reference ?? res?.reference ?? ''
@@ -401,7 +425,9 @@ export default function WalletPage() {
       setPin('')
       goTo(3)
     } catch (e: any) {
-      const errMsg = e?.response?.data?.details?.message || e?.response?.data?.details?.error || e?.message || 'Could not create offramp'
+      // zerospendApi throws a plain Error whose message is already the
+      // backend/Flipeet reason — there is no axios-style e.response here.
+      const errMsg = e?.body?.details?.data?.message || e?.body?.details?.message || e?.message || 'Could not create offramp'
       setStatus(2, 'error'); setMsg({ ok: false, text: errMsg })
     } finally { setBusy(false) }
   }
@@ -409,7 +435,9 @@ export default function WalletPage() {
   const sendOfframpFromWallet = async () => {
     if (!privyAddress) return setMsg({ ok: false, text: 'No Privy Solana wallet connected.' })
     if (!deposit.address) return setMsg({ ok: false, text: 'No deposit address. Create offramp first.' })
-    setBusy(true); setMsg(null); setStatus(4, 'loading')
+    // Offramp steps: 0 quote, 1 account, 2 create, 3 send, 4 verify, 5 done.
+    // (Previously this used 4/5, so "Pay from wallet" never turned green.)
+    setBusy(true); setMsg(null); setStatus(3, 'loading')
     try {
       const connection = new Connection(RPC, 'confirmed')
       const owner = new PublicKey(privyAddress)
@@ -425,28 +453,14 @@ export default function WalletPage() {
       tx.feePayer = owner
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
-      // Find the Privy Solana wallet for signing (same pattern as ReceivePage)
-      const allWallets: any[] = []
-      if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
-      if (realPrivyUser?.linkedAccounts) {
-        allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
-      }
-      const solWallet = allWallets.find(
-        (w: any) => w.chainType === 'solana' || (w.address && w.address === privyAddress)
-      )
-      if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
-
-      const signed = await solWallet.signTransaction(tx)
-      setStatus(4, 'done')
-
-      setStatus(5, 'loading')
+      const signed = await signSolanaTransaction(tx)
       const sig = await connection.sendRawTransaction(signed.serialize())
-      setStatus(5, 'done')
-      setSummaries((s) => ({ ...s, 5: <span className="font-mono">{sig.slice(0, 8)}…</span> }))
+      setStatus(3, 'done')
+      setSummaries((s) => ({ ...s, 3: <span className="font-mono">{sig.slice(0, 8)}…</span> }))
       setMsg({ ok: true, text: `Sent ${tradeAmount} ${asset}. Verifying…` })
       setTimeout(() => verifyOfframp(), 2000)
     } catch (e: any) {
-      setStatus(4, 'error'); setMsg({ ok: false, text: e?.message || 'Send failed' })
+      setStatus(3, 'error'); setMsg({ ok: false, text: e?.message || 'Send failed' })
     } finally { setBusy(false) }
   }
 
@@ -497,19 +511,7 @@ export default function WalletPage() {
       tx.feePayer = owner
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
-      setStatus(2, 'loading')
-      // Find the Privy Solana wallet for signing (same pattern as ReceivePage)
-      const allWallets: any[] = []
-      if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
-      if (realPrivyUser?.linkedAccounts) {
-        allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
-      }
-      const solWallet = allWallets.find(
-        (w: any) => w.chainType === 'solana' || (w.address && w.address === privyAddress)
-      )
-      if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
-
-      const signed = await solWallet.signTransaction(tx)
+      const signed = await signSolanaTransaction(tx)
       setStatus(2, 'done')
 
       setStatus(3, 'loading')
@@ -847,7 +849,7 @@ export default function WalletPage() {
             <input className={inputCls} placeholder="Search bank..." value={bankSearch} onChange={(e) => setBankSearch(e.target.value)} autoFocus />
             <div className="max-h-64 overflow-y-auto mt-2">
               {banks.filter((b) => b.name.toLowerCase().includes(bankSearch.toLowerCase())).map((b) => (
-                <button key={b.code} type="button" onClick={() => { setBankCode(b.code); setBankName(b.name); setBankSearch(''); setBankModalOpen(false) }} className={`block w-full text-left px-3 py-2 text-sm hover:bg-gray-100 ${bankCode === b.code ? 'bg-gray-100 font-semibold' : ''}`}>{b.name}</button>
+                <button key={`${b.code}-${b.name}`} type="button" onClick={() => { setBankCode(b.code); setBankName(b.name); setBankSearch(''); setBankModalOpen(false) }} className={`block w-full text-left px-3 py-2 text-sm hover:bg-gray-100 ${bankCode === b.code ? 'bg-gray-100 font-semibold' : ''}`}>{b.name}</button>
               ))}
             </div>
           </div>

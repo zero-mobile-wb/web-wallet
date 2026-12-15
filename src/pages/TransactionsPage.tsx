@@ -5,9 +5,17 @@ import { useAuth } from '../contexts/AuthContext'
 import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
-import { Clock, Send, ArrowLeftRight } from 'lucide-react'
+import { Clock } from 'lucide-react'
+import TransactionsTable from '../components/TransactionsTable'
+import {
+  type UnifiedTx,
+  serverTxToUnified,
+  vaTxToUnified,
+  onchainToUnified,
+  mergeUnified,
+} from '../lib/transactionRows'
 
-type TxKind = 'onramp' | 'offramp' | 'send' | 'card' | 'va' | 'onchain'
+type TxFilter = 'all' | 'onramp' | 'offramp' | 'send' | 'va'
 
 export default function TransactionsPage() {
   const { token, account } = useAuth()
@@ -19,36 +27,35 @@ export default function TransactionsPage() {
       ? account!.walletAddress!
       : ''
   const navigate = useNavigate()
-  const [transactions, setTransactions] = useState<any[]>([])
+  const [transactions, setTransactions] = useState<UnifiedTx[]>([])
   const [loading, setLoading] = useState(true)
-  const [filter, setFilter] = useState<TxKind | 'all'>('all')
+  const [filter, setFilter] = useState<TxFilter>('all')
 
   useEffect(() => {
     const load = async () => {
       try {
         setLoading(true)
-        const [serverTxs, onchain] = await Promise.all([
+        const [serverTxs, vaTxs, onchain] = await Promise.all([
           token
             ? zerospendApi.transactions(token, 100).catch(() => [] as any[])
+            : Promise.resolve([] as any[]),
+          // Bitnob VA activity straight from the provider — merged with the
+          // server ledger (deduped by reference) so VA deposits/withdrawals
+          // show here even before the polling sync records them locally.
+          token
+            ? zerospendApi.vaTransactions(token, 50).catch(() => [] as any[])
             : Promise.resolve([] as any[]),
           address
             ? solanaApi.getRecentActivity(address, 30).catch(() => [] as any[])
             : Promise.resolve([] as any[]),
         ])
-        const onchainTxs = (onchain as any[]).map((a: any) => ({
-          reference: a.signature ? `${a.signature.slice(0, 8)}…${a.signature.slice(-8)}` : 'onchain',
-          kind: 'onchain',
-          label: a.label,
-          direction: a.type === 'in' ? 'in' : 'out',
-          amount: a.amount,
-          onchain: true,
-          status: 'completed',
-          createdAt: a.date,
-        }))
-        const merged = [...serverTxs, ...onchainTxs].sort(
-          (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        setTransactions(
+          mergeUnified(
+            (serverTxs as any[]).map(serverTxToUnified),
+            (vaTxs as any[]).map(vaTxToUnified),
+            (onchain as any[]).map(onchainToUnified),
+          )
         )
-        setTransactions(merged)
       } catch (e: any) {
         console.error('[Transactions] Load failed:', e?.message)
       } finally {
@@ -62,43 +69,26 @@ export default function TransactionsPage() {
     return () => window.removeEventListener('focus', onFocus)
   }, [token, address])
 
-  const filtered = filter === 'all'
-    ? transactions
-    : transactions.filter((t: any) => {
-        if (t.kind === filter) return true
-        if (t.onchain) {
-          if (filter === 'send') return t.direction === 'out'
-          if (filter === 'onramp') return t.direction === 'in'
-        }
-        return false
-      })
-
-  const kindLabel = (k: TxKind | string, tx?: any) => {
-    switch (k) {
-      case 'onramp': return 'NGN Deposit'
-      case 'offramp': return tx?.asset === 'NGN' ? 'Withdrawn from Virtual Account' : 'Withdrawal'
-      case 'send': return 'NGN Sent'
-      case 'card': return 'Card'
-      case 'va': return 'NGN Received (Bitnob VA)'
-      case 'onchain': return tx?.label || 'On-chain'
-      default: return k
+  const filtered = transactions.filter((t: UnifiedTx) => {
+    switch (filter) {
+      case 'all':
+        return true
+      case 'onramp':
+        return (
+          t.kind === 'onramp' ||
+          (t.kind === 'va' && t.direction === 'in') ||
+          (t.kind === 'onchain' && t.direction === 'in')
+        )
+      case 'offramp':
+        return t.kind === 'offramp' || (t.kind === 'va' && t.direction === 'out')
+      case 'send':
+        return t.kind === 'send' || (t.kind === 'onchain' && t.direction === 'out')
+      case 'va':
+        return t.kind === 'va'
+      default:
+        return true
     }
-  }
-
-  const kindColor = (k: TxKind | string) => {
-    switch (k) {
-      case 'onramp': return 'bg-green-50 text-green-700 border-green-100'
-      case 'offramp': return 'bg-red-50 text-red-700 border-red-100'
-      case 'send': return 'bg-amber-50 text-amber-700 border-amber-100'
-      case 'card': return 'bg-purple-50 text-purple-700 border-purple-100'
-      case 'va': return 'bg-green-50 text-green-700 border-green-100'
-      case 'onchain': return 'bg-sky-50 text-sky-700 border-sky-100'
-      default: return 'bg-gray-50 text-gray-700 border-gray-100'
-    }
-  }
-
-  const directionIcon = (d: string) => d === 'in' ? <Send size={16} className="text-green-600" /> : <ArrowLeftRight size={16} className="text-red-600" />
-
+  })
 
   return (
     <main className="w-full px-4 md:px-6 py-6">
@@ -118,7 +108,7 @@ export default function TransactionsPage() {
         ].map((f) => (
           <button
             key={f.id}
-            onClick={() => setFilter(f.id as TxKind | 'all')}
+            onClick={() => setFilter(f.id as TxFilter)}
             className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
               filter === f.id
                 ? 'bg-green-800 text-white'
@@ -151,7 +141,7 @@ export default function TransactionsPage() {
                     <td className="px-6 py-4"><div className="h-4 w-40 bg-gray-100 rounded" /></td>
                     <td className="px-6 py-4"><div className="h-5 w-24 bg-gray-100 rounded-full" /></td>
                     <td className="px-6 py-4"><div className="h-4 w-14 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-20 bg-gray-100 rounded" /></td>
+                    <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded" /></td>
                     <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded-full" /></td>
                     <td className="px-6 py-4"><div className="h-4 w-32 bg-gray-100 rounded" /></td>
                   </tr>
@@ -174,62 +164,7 @@ export default function TransactionsPage() {
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
-          <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left">
-            <thead>
-              <tr className="bg-gray-50 border-b border-gray-100">
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Reference</th>
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Type</th>
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Direction</th>
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Amount</th>
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Status</th>
-                <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filtered.map((tx: any) => {
-                const isIn = tx.direction === 'in'
-                return (
-                  <tr key={tx.reference} className="hover:bg-gray-50/50 transition-colors">
-                    <td className="px-6 py-3 text-sm font-medium text-gray-900 whitespace-nowrap">
-                      {tx.reference}
-                    </td>
-                    <td className="px-6 py-3 text-sm whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${kindColor(tx.kind)}`}>
-                        {kindLabel(tx.kind, tx)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 text-sm whitespace-nowrap">
-                      <span className={`flex items-center gap-1 ${isIn ? 'text-green-600' : 'text-red-600'}`}>
-                        {directionIcon(tx.direction)}
-                        {isIn ? 'In' : 'Out'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 text-sm font-medium whitespace-nowrap">
-                      {tx.onchain
-                        ? <>{isIn ? '+' : '-'}{tx.amount}</>
-                        : <>{isIn ? '+' : '-'}{isIn ? '' : ''}₦{Number(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</>}
-                    </td>
-                    <td className="px-6 py-3 text-sm whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                        tx.status === 'successful' || tx.status === 'completed' || tx.status === 'sent'
-                          ? 'bg-green-50 text-green-700 border-green-100'
-                          : tx.status === 'failed' || tx.status === 'error'
-                          ? 'bg-red-50 text-red-700 border-red-100'
-                          : 'bg-gray-50 text-gray-700 border-gray-100'
-                      }`}>
-                        {tx.status || 'Pending'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 text-sm text-gray-500 whitespace-nowrap">
-                      {tx.createdAt ? new Date(tx.createdAt).toLocaleString() : '—'}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          </div>
+          <TransactionsTable rows={filtered} />
         </div>
       )}
     </main>

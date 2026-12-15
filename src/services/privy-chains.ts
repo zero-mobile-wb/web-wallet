@@ -20,6 +20,7 @@ export function useChainWallets() {
     getBaseWallet: chains.getBaseWallet,
     getStellarKeypair: chains.getStellarKeypair,
     signBaseTransaction: chains.signBaseTransaction,
+    signSolanaTransaction: chains.signSolanaTransaction,
     signStellarTransaction: chains.signStellarTransaction,
   }
 }

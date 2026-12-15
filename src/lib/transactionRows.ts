@@ -1,0 +1,162 @@
+// Shared transaction row normalization for the Dashboard recent-transactions
+// table and the /transactions page, so both render identically: same labels,
+// same amount formatting, same status pills (pending/completed/etc.).
+
+export interface UnifiedTx {
+  reference: string
+  kind: string // onramp | offramp | send | card | va | onchain
+  label: string
+  direction: 'in' | 'out'
+  amountText: string // unsigned display amount, e.g. "₦500.00" or "1 USDC"
+  fiatText?: string // secondary line, e.g. "→ ₦1,486.98"
+  status: string // effective status key (successful, completed, pending, awaiting_deposit, ...)
+  date: string
+}
+
+const CRYPTO_ASSETS = ['USDC', 'USDT', 'SOL']
+
+const fmtNgn = (n: any) =>
+  `₦${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+
+const fmtCrypto = (n: any) =>
+  Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 6 })
+
+const assetUpper = (t: any) => String(t?.asset || '').toUpperCase()
+
+export function isCryptoAsset(t: any) {
+  return CRYPTO_ASSETS.includes(assetUpper(t))
+}
+
+export function statusLabel(s?: string) {
+  if (!s) return 'Pending'
+  return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+export function statusPillClass(status?: string) {
+  const s = String(status || '').toLowerCase()
+  if (['successful', 'completed', 'sent', 'success', 'settled'].includes(s)) {
+    return 'bg-green-50 text-green-700 border-green-100'
+  }
+  if (['failed', 'error', 'expired'].includes(s)) {
+    return 'bg-red-50 text-red-700 border-red-100'
+  }
+  return 'bg-gray-50 text-gray-700 border-gray-100'
+}
+
+export function kindPillClass(kind: string) {
+  switch (kind) {
+    case 'onramp':
+    case 'va':
+      return 'bg-green-50 text-green-700 border-green-100'
+    case 'offramp':
+      return 'bg-red-50 text-red-700 border-red-100'
+    case 'send':
+      return 'bg-amber-50 text-amber-700 border-amber-100'
+    case 'card':
+      return 'bg-purple-50 text-purple-700 border-purple-100'
+    case 'onchain':
+      return 'bg-sky-50 text-sky-700 border-sky-100'
+    default:
+      return 'bg-gray-50 text-gray-700 border-gray-100'
+  }
+}
+
+function labelFor(t: any): string {
+  const direction = t.direction === 'in' ? 'in' : 'out'
+  switch (t.kind) {
+    case 'onramp':
+      return assetUpper(t) && assetUpper(t) !== 'NGN' ? `Deposit ${assetUpper(t)}` : 'NGN Deposit'
+    case 'offramp':
+      return t.asset === 'NGN' ? 'Withdrawn from Virtual Account' : `Offramp ${assetUpper(t) || 'USDC'}`
+    case 'send':
+      return t.details?.bankName ? `To ${t.details.bankName}` : 'NGN Sent'
+    case 'card':
+      return direction === 'in' ? 'Card Top-up' : 'Card Spend'
+    case 'va':
+      return direction === 'in' ? 'NGN Received (Bitnob VA)' : 'Withdrawn from Virtual Account'
+    case 'onchain':
+      return t.label || 'On-chain'
+    default:
+      return String(t.kind || 'Transaction')
+  }
+}
+
+/** Map a server transaction (GET /api/zerospend/transactions) to a unified row. */
+export function serverTxToUnified(t: any): UnifiedTx {
+  const direction: 'in' | 'out' = t.direction === 'in' ? 'in' : 'out'
+  let amountText: string
+  let fiatText: string | undefined
+
+  if (t.kind === 'offramp' && isCryptoAsset(t)) {
+    // Offramp amount is the crypto sent; NGN payout is details.fiatAmount.
+    amountText = `${fmtCrypto(t.amount)} ${assetUpper(t)}`
+    if (t.details?.fiatAmount != null) fiatText = `→ ${fmtNgn(t.details.fiatAmount)}`
+  } else if (t.kind === 'onramp' && isCryptoAsset(t)) {
+    // Onramp amount field is the NGN paid; crypto received is details.assetAmount.
+    amountText = fmtNgn(t.amount)
+    if (t.details?.assetAmount != null) {
+      fiatText = `≈ ${fmtCrypto(t.details.assetAmount)} ${String(t.details.assetCurrency || t.asset || '').toUpperCase()}`
+    }
+  } else {
+    amountText = fmtNgn(t.amount)
+  }
+
+  return {
+    reference: t.reference,
+    kind: t.kind,
+    label: labelFor(t),
+    direction,
+    amountText,
+    fiatText,
+    status: t.effectiveStatus || t.status || 'pending',
+    date: t.createdAt || '',
+  }
+}
+
+/** Map a Bitnob VA transaction (GET /va-transactions) to a unified row. */
+export function vaTxToUnified(t: any): UnifiedTx {
+  const type = String(t.type || '').toLowerCase()
+  const direction: 'in' | 'out' =
+    type === 'debit' || type === 'withdrawal' ? 'out' : 'in'
+  return {
+    reference: t.reference || t.id || t.providerTransactionId || 'va',
+    kind: 'va',
+    label: labelFor({ kind: 'va', direction }),
+    direction,
+    amountText: fmtNgn(t.amount),
+    status: String(t.status || 'successful').toLowerCase(),
+    date: t.createdAt || '',
+  }
+}
+
+/** Map an on-chain activity item (Solana) to a unified row. */
+export function onchainToUnified(a: any): UnifiedTx {
+  return {
+    reference: a.signature ? `${a.signature.slice(0, 8)}…${a.signature.slice(-8)}` : 'onchain',
+    kind: 'onchain',
+    label: a.label || 'On-chain',
+    direction: a.type === 'in' ? 'in' : 'out',
+    amountText: String(a.amount ?? ''),
+    status: 'completed',
+    date: a.date || '',
+  }
+}
+
+/**
+ * Merge unified rows, deduping by reference (first occurrence wins — pass
+ * server records before VA API rows so the richer DB record is kept) and
+ * sorting newest first.
+ */
+export function mergeUnified(...lists: UnifiedTx[][]): UnifiedTx[] {
+  const seen = new Set<string>()
+  const out: UnifiedTx[] = []
+  for (const list of lists) {
+    for (const tx of list) {
+      if (!tx.reference || seen.has(tx.reference)) continue
+      seen.add(tx.reference)
+      out.push(tx)
+    }
+  }
+  out.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
+  return out
+}

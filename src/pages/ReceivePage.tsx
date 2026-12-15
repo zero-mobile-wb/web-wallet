@@ -72,7 +72,7 @@ const chainIds = ['solana', 'base', 'stellar'] as const
 
 export default function ReceivePage() {
   const { user: realPrivyUser, login } = usePrivy()
-  const { getBaseWallet, getStellarKeypair, signBaseTransaction } = usePrivyChains()
+  const { getBaseWallet, getStellarKeypair, signBaseTransaction, signSolanaTransaction } = usePrivyChains()
 
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const solanaAddress = privyUser?.walletAddress || ''
@@ -248,10 +248,12 @@ export default function ReceivePage() {
       data: txData,
     })
 
-    setBridgeTx(typeof txHash === 'string' ? txHash : txHash?.hash ?? '')
+    // signBaseTransaction resolves to { hash } (Privy sendTransaction), not a string.
+    const hash = typeof txHash === 'string' ? txHash : txHash?.hash ?? ''
+    setBridgeTx(hash)
     setBridgeStatus('attesting')
 
-    const attestation = await pollAttestation(CCTP_DOMAIN.Base, txHash.toString())
+    const attestation = await pollAttestation(CCTP_DOMAIN.Base, hash)
     if (attestation) {
       await mintOnSolana(
         CCTP_DOMAIN.Base,
@@ -340,17 +342,8 @@ export default function ReceivePage() {
     const userPubkey = new PublicKey(chains.solana.address)
     if (!chains.solana.address) throw new Error('No Solana address')
 
-    // Find the Privy Solana wallet for signing
-    const allWallets: any[] = []
-    if (realPrivyUser?.wallet) allWallets.push(realPrivyUser.wallet)
-    if (realPrivyUser?.linkedAccounts) {
-      allWallets.push(...realPrivyUser.linkedAccounts.filter((a: any) => a.type === 'wallet'))
-    }
-    const solWallet = allWallets.find(
-      (w: any) => w.chainType === 'solana' || (w.address && w.address === chains.solana.address)
-    )
-    if (!solWallet || !solWallet.signTransaction) throw new Error('No signable Solana wallet')
-
+    // Sign via the shared Privy Solana signer — user.linkedAccounts entries
+    // are plain JSON with no signTransaction method.
     const messageBytes = Buffer.from(messageHex.replace('0x', ''), 'hex')
     const attestationBytes = Buffer.from(attestationHex.replace('0x', ''), 'hex')
 
@@ -451,7 +444,7 @@ export default function ReceivePage() {
     tx.feePayer = userPubkey
     tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
-    const signed = await solWallet.signTransaction(tx)
+    const signed = await signSolanaTransaction(tx)
     const sig = await connection.sendRawTransaction(signed.serialize())
     await connection.confirmTransaction(sig, 'confirmed')
   }

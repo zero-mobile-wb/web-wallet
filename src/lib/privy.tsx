@@ -2,9 +2,15 @@ import { createContext, useContext, useState, useCallback, useEffect, type React
 import {
   PrivyProvider as RealPrivyProvider,
   usePrivy as RealUsePrivy,
+  useSendTransaction as RealUseSendTransaction,
 } from '@privy-io/react-auth'
+// Solana connected wallets (with signTransaction) live in the /solana entrypoint;
+// user.linkedAccounts entries are plain JSON with no signing methods.
+import { useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
+import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit'
 import { env } from './env'
 import { Keypair } from '@stellar/stellar-sdk'
+import { Transaction } from '@solana/web3.js'
 
 export interface PrivyUser {
   id: string
@@ -24,6 +30,7 @@ export interface PrivyContextValue {
   getBaseWallet: () => { address: string } | null
   getStellarKeypair: () => Keypair | null
   signBaseTransaction: (tx: any) => Promise<any>
+  signSolanaTransaction: (tx: any) => Promise<any>
   signStellarTransaction: (tx: any) => Promise<any>
 }
 
@@ -64,8 +71,34 @@ export function PrivyProvider({ children }: { children: ReactNode }) {
   if (!env.privyAppId) {
     throw new Error('VITE_PRIVY_APP_ID is not set')
   }
+  // Privy's Solana sign screens resolve the RPC for the requested chain from
+  // config.solana.rpcs (falling back to a default-RPCs plugin we don't
+  // register). Without an entry they throw "No RPC configuration found for
+  // chain solana:mainnet" while rendering the confirmation modal — white
+  // screen mid-signing. Point them at the same RPCFast endpoint the app
+  // itself uses (wss:// variant for subscriptions).
+  const solanaRpcUrl = env.rpcFastUrl || 'https://api.mainnet-beta.solana.com'
+  const solanaWsUrl = solanaRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:')
   return (
-    <RealPrivyProvider appId={env.privyAppId}>
+    <RealPrivyProvider
+      appId={env.privyAppId}
+      config={{
+        // Without this, Privy only creates a Solana embedded wallet if the
+        // dashboard has it enabled — users who never got one can never sign.
+        embeddedWallets: {
+          solana: { createOnLogin: 'users-without-wallets' },
+        },
+        solana: {
+          rpcs: {
+            'solana:mainnet': {
+              rpc: createSolanaRpc(solanaRpcUrl),
+              rpcSubscriptions: createSolanaRpcSubscriptions(solanaWsUrl),
+              blockExplorerUrl: 'https://explorer.solana.com',
+            },
+          },
+        },
+      }}
+    >
       <PrivyInner>{children}</PrivyInner>
     </RealPrivyProvider>
   )
@@ -73,6 +106,8 @@ export function PrivyProvider({ children }: { children: ReactNode }) {
 
 function PrivyInner({ children }: { children: ReactNode }) {
   const realPrivy = RealUsePrivy()
+  const { wallets: solanaWallets, ready: solanaWalletsReady } = useSolanaWallets()
+  const { sendTransaction } = RealUseSendTransaction()
   const [user, setUser] = useState<PrivyUser | null>(() =>
     realPrivy.user ? mapPrivyUser(realPrivy.user) : null
   )
@@ -116,15 +151,53 @@ function PrivyInner({ children }: { children: ReactNode }) {
     return Keypair.fromRawEd25519Seed(deriveStellarSeed(user.id))
   }, [user?.id])
 
+  // Plain linkedAccounts JSON has no signTransaction method (and the main
+  // useWallets() is Ethereum-only in v3) — sign via Privy's embedded-wallet
+  // send flow instead. Defaults to Base mainnet (8453) for CCTP bridging.
   const signBaseTransaction = useCallback(async (tx: any): Promise<any> => {
     if (!user) throw new Error('Not authenticated')
-    const wallets = collectWallets(realPrivy.user, [])
-    const wallet = findWallet(wallets, (w: any) => BASE_CHAINS.includes(w.chainType) && w.address === user.baseAddress)
-    if (!wallet || !(wallet as any).signTransaction) {
-      throw new Error('No signable Base wallet available')
+    return sendTransaction({
+      to: tx?.to,
+      data: tx?.data,
+      value: tx?.value,
+      chainId: tx?.chainId ?? 8453,
+      ...(user.baseAddress ? { address: user.baseAddress } : {}),
+    })
+  }, [user, sendTransaction])
+
+  const signSolanaTransaction = useCallback(async (tx: any): Promise<any> => {
+    if (!user) throw new Error('Not authenticated')
+    // ConnectedStandardSolanaWallet objects from the /solana entrypoint are
+    // the only Privy Solana wallets that can actually sign; the same wallet
+    // in user.linkedAccounts is plain JSON ({address, chainType, ...}).
+    const expected = user.walletAddress
+    const wallet =
+      solanaWallets.find((w: any) => w.address === expected) ||
+      solanaWallets.find((w: any) => isSolanaAddress(w.address)) ||
+      solanaWallets[0] ||
+      null
+    if (!wallet) {
+      throw new Error(
+        solanaWalletsReady
+          ? 'No connected Privy Solana wallet. Log out and back in so Privy connects (or creates) your Solana wallet, then retry.'
+          : 'Privy Solana wallet is not ready yet. Wait a moment and retry.'
+      )
     }
-    return (wallet as any).signTransaction(tx)
-  }, [user, realPrivy.user])
+    if (expected && wallet.address !== expected) {
+      console.warn(`[privy] Signing with ${wallet.address}, expected ${expected}`)
+    }
+    const serialized: Uint8Array =
+      tx instanceof Uint8Array
+        ? tx
+        : tx.serialize({ requireAllSignatures: false, verifySignatures: false })
+    const { signedTransaction } = await wallet.signTransaction({
+      transaction: serialized,
+      chain: 'solana:mainnet',
+    })
+    // Callers expect a Transaction (they call .serialize()) — normalize the
+    // raw signed bytes back so the existing offramp/send flows keep working.
+    return Transaction.from(signedTransaction)
+  }, [user, solanaWallets, solanaWalletsReady])
 
   const signStellarTransaction = useCallback(async (tx: any): Promise<any> => {
     const kp = getStellarKeypair()
@@ -144,6 +217,7 @@ function PrivyInner({ children }: { children: ReactNode }) {
       getBaseWallet,
       getStellarKeypair,
       signBaseTransaction,
+      signSolanaTransaction,
       signStellarTransaction,
     }}>
       {children}
