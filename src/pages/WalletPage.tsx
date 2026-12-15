@@ -396,12 +396,12 @@ export default function WalletPage() {
       const d = res?.data?.data?.deposit ?? res?.deposit ?? {}
       const ref = res?.data?.data?.reference ?? res?.reference ?? ''
       setDeposit({ address: d.address, reference: ref })
-      setStatus(3, 'done')
-      setSummaries((s) => ({ ...s, 3: <span className="font-mono break-all">{d.address || '—'}</span> }))
+      setStatus(2, 'done')
+      setSummaries((s) => ({ ...s, 2: <span className="font-mono break-all">{d.address || '—'}</span> }))
       setPin('')
-      goTo(4)
+      goTo(3)
     } catch (e: any) {
-      setStatus(3, 'error'); setMsg({ ok: false, text: e?.message || 'Could not create offramp' })
+      setStatus(2, 'error'); setMsg({ ok: false, text: e?.message || 'Could not create offramp' })
     } finally { setBusy(false) }
   }
 
@@ -644,6 +644,23 @@ export default function WalletPage() {
           </>
         )
       }
+      case 'account':
+        return (
+          <>
+            <Field label="Account Number"><input className={inputCls} value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} placeholder="0123456789" inputMode="numeric" /></Field>
+            <Field label="Bank">
+              <button type="button" onClick={() => { setBankSearch(''); setBankModalOpen(true) }} className={inputCls + ' text-left'}>{bankName || 'Select a bank'}</button>
+            </Field>
+            {resolving ? (
+              <p className="text-xs text-gray-500 mb-3">Resolving account…</p>
+            ) : accountName ? (
+              <p className="text-xs text-gray-600 mb-3">Account name: <span className="font-semibold text-black">{accountName}</span></p>
+            ) : accountNumber.length === 10 && bankCode ? (
+              <p className="text-xs text-red-500 mb-3">Could not resolve account name.</p>
+            ) : null}
+            <button onClick={() => goTo(2)} disabled={!accountName} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">Continue</button>
+          </>
+        )
       case 'create':
         return active === 'onramp' ? (
           <>
