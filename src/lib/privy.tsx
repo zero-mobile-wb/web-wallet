@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import {
   PrivyProvider as RealPrivyProvider,
   usePrivy as RealUsePrivy,
@@ -6,7 +6,10 @@ import {
 } from '@privy-io/react-auth'
 // Solana connected wallets (with signTransaction) live in the /solana entrypoint;
 // user.linkedAccounts entries are plain JSON with no signing methods.
-import { useWallets as useSolanaWallets } from '@privy-io/react-auth/solana'
+import {
+  useWallets as useSolanaWallets,
+  useStandardWallets as useSolanaStandardWallets,
+} from '@privy-io/react-auth/solana'
 import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit'
 import { env } from './env'
 import { Keypair } from '@stellar/stellar-sdk'
@@ -106,7 +109,17 @@ export function PrivyProvider({ children }: { children: ReactNode }) {
 
 function PrivyInner({ children }: { children: ReactNode }) {
   const realPrivy = RealUsePrivy()
-  const { wallets: solanaWallets, ready: solanaWalletsReady } = useSolanaWallets()
+  const { wallets: solanaWallets } = useSolanaWallets()
+  const { wallets: solanaStandardWallets } = useSolanaStandardWallets()
+  // Latest wallet lists for polling inside signSolanaTransaction — Privy's
+  // connector accounts can populate seconds after login/navigation, and its
+  // `ready` flag can stay false in warm sessions (e.g. when an EVM wallet
+  // exists but Solana standard accounts haven't emitted yet), which used to
+  // fail signing instantly with "wallet is not ready".
+  const solanaWalletsRef = useRef(solanaWallets)
+  useEffect(() => { solanaWalletsRef.current = solanaWallets }, [solanaWallets])
+  const solanaStandardWalletsRef = useRef(solanaStandardWallets)
+  useEffect(() => { solanaStandardWalletsRef.current = solanaStandardWallets }, [solanaStandardWallets])
   const { sendTransaction } = RealUseSendTransaction()
   const [user, setUser] = useState<PrivyUser | null>(() =>
     realPrivy.user ? mapPrivyUser(realPrivy.user) : null
@@ -171,25 +184,60 @@ function PrivyInner({ children }: { children: ReactNode }) {
     // the only Privy Solana wallets that can actually sign; the same wallet
     // in user.linkedAccounts is plain JSON ({address, chainType, ...}).
     const expected = user.walletAddress
-    const wallet =
-      solanaWallets.find((w: any) => w.address === expected) ||
-      solanaWallets.find((w: any) => isSolanaAddress(w.address)) ||
-      solanaWallets[0] ||
-      null
-    if (!wallet) {
-      throw new Error(
-        solanaWalletsReady
-          ? 'No connected Privy Solana wallet. Log out and back in so Privy connects (or creates) your Solana wallet, then retry.'
-          : 'Privy Solana wallet is not ready yet. Wait a moment and retry.'
-      )
-    }
-    if (expected && wallet.address !== expected) {
-      console.warn(`[privy] Signing with ${wallet.address}, expected ${expected}`)
-    }
     const serialized: Uint8Array =
       tx instanceof Uint8Array
         ? tx
         : tx.serialize({ requireAllSignatures: false, verifySignatures: false })
+
+    const pickWallet = (list: any[]) =>
+      list.find((w: any) => w.address === expected) ||
+      list.find((w: any) => isSolanaAddress(w.address)) ||
+      list[0] ||
+      null
+
+    // Connector accounts often populate a few seconds after login/session
+    // restore — wait for the wallet instead of failing on the first render.
+    let wallet = pickWallet(solanaWalletsRef.current as any[])
+    const deadline = Date.now() + 12000
+    while (!wallet && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250))
+      wallet = pickWallet(solanaWalletsRef.current as any[])
+    }
+
+    if (!wallet) {
+      // Fallback: explicitly connect the embedded standard wallet (this is
+      // the embedded-wallet connecting flow the SDK skips in some sessions)
+      // and sign through its standard-wallet feature.
+      const std: any =
+        (solanaStandardWalletsRef.current as any[]).find((w: any) =>
+          w.accounts?.some((a: any) => a.address === expected)
+        ) ||
+        (solanaStandardWalletsRef.current as any[]).find((w: any) => w.accounts?.length) ||
+        (solanaStandardWalletsRef.current as any[])[0]
+      if (std) {
+        try {
+          await std.features?.['standard:connect']?.connect()
+        } catch { /* already connected / user dismissed */ }
+        const account =
+          std.accounts?.find((a: any) => a.address === expected) || std.accounts?.[0]
+        const signFeature = std.features?.['solana:signTransaction']?.signTransaction
+        if (account && signFeature) {
+          if (expected && account.address !== expected) {
+            console.warn(`[privy] Signing with ${account.address}, expected ${expected}`)
+          }
+          const { signedTransaction } = await signFeature({ transaction: serialized, account })
+          return Transaction.from(signedTransaction)
+        }
+      }
+      throw new Error(
+        'Privy Solana wallet is not connected yet. Wait a few seconds and retry — ' +
+        'if it persists, log out and back in so Privy connects your embedded Solana wallet.'
+      )
+    }
+
+    if (expected && wallet.address !== expected) {
+      console.warn(`[privy] Signing with ${wallet.address}, expected ${expected}`)
+    }
     const { signedTransaction } = await wallet.signTransaction({
       transaction: serialized,
       chain: 'solana:mainnet',
@@ -197,7 +245,7 @@ function PrivyInner({ children }: { children: ReactNode }) {
     // Callers expect a Transaction (they call .serialize()) — normalize the
     // raw signed bytes back so the existing offramp/send flows keep working.
     return Transaction.from(signedTransaction)
-  }, [user, solanaWallets, solanaWalletsReady])
+  }, [user])
 
   const signStellarTransaction = useCallback(async (tx: any): Promise<any> => {
     const kp = getStellarKeypair()
