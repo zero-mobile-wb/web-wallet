@@ -192,6 +192,15 @@ export const zerospendApi = {
   // GET /api/flipeet/status/:reference — poll order status
   orderStatus: (reference: string) => get<ZSOrderStatus>(`/api/flipeet/status/${reference}`),
 
+  // POST /api/flutterwave/airtime/initialize — create airtime order (requires auth + 2FA)
+  airtimeInitialize: (token: string, twoFactorToken: string, body: { type?: string; amount: number; phone: string; network: string }) =>
+    post('/api/flutterwave/airtime/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // GET /api/flutterwave/airtime/:reference/status — poll airtime order status
+  airtimeStatus: (reference: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; phone: string; network: string; depositAddress: string; flutterwaveStatus?: string; flutterwaveReference?: string; createdAt: string; updatedAt: string }>(
+    `/api/flutterwave/airtime/${encodeURIComponent(reference)}/status`
+  ),
+
   // GET /api/zerospend/banks — Nigerian bank list
   banks: () => get<{ success: true; banks: any[] }>('/api/zerospend/banks').then(r => r.banks),
 

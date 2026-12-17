@@ -13,6 +13,7 @@ import {
   Store,
   Receipt,
   CreditCard,
+  Phone,
   List,
 } from 'lucide-react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
@@ -32,6 +33,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/wallet', label: 'Actions', icon: ArrowLeftRight },
+  { href: '/airtime', label: 'Buy Airtime', icon: Phone },
   { href: '/tokens', label: 'Tokens', icon: Wallet },
   { href: '/payout', label: 'Payout', icon: Send },
   { href: '/transactions', label: 'Transactions', icon: FileText },
