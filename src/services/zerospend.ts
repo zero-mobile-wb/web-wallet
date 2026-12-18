@@ -192,13 +192,13 @@ export const zerospendApi = {
   // GET /api/flipeet/status/:reference — poll order status
   orderStatus: (reference: string) => get<ZSOrderStatus>(`/api/flipeet/status/${reference}`),
 
-  // POST /api/flutterwave/airtime/initialize — create airtime order (requires auth + 2FA)
+  // POST /api/bitrefill/airtime/initialize — create airtime order via Bitrefill (requires auth + 2FA)
   airtimeInitialize: (token: string, twoFactorToken: string, body: { type?: string; amount: number; phone: string; network: string }) =>
-    post('/api/flutterwave/airtime/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+    post('/api/bitrefill/airtime/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
 
-  // GET /api/flutterwave/airtime/:reference/status — poll airtime order status
-  airtimeStatus: (reference: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; phone: string; network: string; depositAddress: string; flutterwaveStatus?: string; flutterwaveReference?: string; createdAt: string; updatedAt: string }>(
-    `/api/flutterwave/airtime/${encodeURIComponent(reference)}/status`
+  // GET /api/bitrefill/airtime/:reference/status — poll airtime order status
+  airtimeStatus: (reference: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; phone: string; network: string; depositAddress: string; bitrefillStatus?: string; bitrefillInvoiceId?: string; createdAt: string; updatedAt: string }>(
+    `/api/bitrefill/airtime/${encodeURIComponent(reference)}/status`
   ),
 
   // GET /api/zerospend/banks — Nigerian bank list
