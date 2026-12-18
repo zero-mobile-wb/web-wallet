@@ -10,11 +10,11 @@ import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { env } from '../lib/env'
-import { RefreshCw, CheckCircle2, Copy, AlertCircle, Info } from 'lucide-react'
+import { RefreshCw, CheckCircle2, Copy, AlertCircle, Info, ShieldCheck, Phone, Send, Clock } from 'lucide-react'
 const RPC = env.rpcFastUrl
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 
-type Step = 'quote' | 'pay' | 'verify' | 'done'
+type Step = 'quote' | 'confirm' | 'pay' | 'verify' | 'done'
 
 const NETWORKS = [
   { label: 'MTN', value: 'MTN', color: 'bg-orange-500', text: 'text-orange-600', border: 'border-orange-200', min: '₦5' },
@@ -71,7 +71,7 @@ export default function AirtimePage() {
   const createOrder = async () => {
     if (!token) return setMsg({ ok: false, text: 'Set up ZeroSpend first.' })
     if (!network || !phone || !amountNgn || !pin)
-      return setMsg({ ok: false, text: 'Fill in all fields.' })
+      return setMsg({ ok: false, text: 'Fill in all fields including PIN.' })
     const n = Number(amountNgn)
     if (n <= 0) return setMsg({ ok: false, text: 'Amount must be greater than 0' })
     if (!totalUsdc) return setMsg({ ok: false, text: 'Invalid quote.' })
@@ -79,7 +79,7 @@ export default function AirtimePage() {
 
     setBusy(true); setMsg(null)
     try {
-      // Exchange PIN for a 2FA token
+      // Exchange PIN for 2FA token
       const authRes: any = await zerospendApi.authorize2FA(token, 'pin', pin)
       const tf = authRes?.twoFactorToken
       if (!tf) throw new Error('No 2FA token returned')
@@ -95,7 +95,7 @@ export default function AirtimePage() {
       setDepositAmount(res?.deposit?.amount || res?.data?.deposit?.amount || null)
       setTreasuryAddress(res?.treasury?.address || res?.data?.treasury?.address || '')
       setStep('pay')
-      setMsg({ ok: true, text: `Order created. Pay ${(depositAmount ?? usdcAmount)!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee.` })
+      setMsg({ ok: true, text: `Order ready. Pay ${(depositAmount ?? usdcAmount)!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee.` })
     } catch (e: any) {
       setMsg({ ok: false, text: e?.body?.details?.data?.message || e?.body?.details?.message || e?.message || 'Could not create order' })
     } finally { setBusy(false) }
@@ -103,7 +103,7 @@ export default function AirtimePage() {
 
   const payFromWallet = async () => {
     if (!address) return setMsg({ ok: false, text: 'Connect your Solana wallet.' })
-    if (!depositAddress || !treasuryAddress || !totalUsdc) return setMsg({ ok: false, text: 'No payment addresses. Create order first.' })
+    if (!depositAddress || !treasuryAddress || !totalUsdc) return setMsg({ ok: false, text: 'No payment addresses.' })
     setBusy(true); setMsg(null); setStep('verify')
     try {
       const connection = new Connection(RPC, 'confirmed')
@@ -130,7 +130,6 @@ export default function AirtimePage() {
       const signed = await signSolanaTransaction(tx)
       await connection.sendRawTransaction(signed.serialize())
 
-      setMsg({ ok: true, text: `Paid ${(depositAmount ?? usdcAmount)!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee. Verifying…` })
       pollStatus()
     } catch (e: any) {
       setStep('quote')
@@ -165,7 +164,7 @@ export default function AirtimePage() {
   const reset = () => {
     setStep('quote'); setNetwork(''); setPhone(''); setPin(''); setAmountNgn('')
     setUsdcAmount(null); setFeeUsdc(null); setTotalUsdc(null)
-    setReference(''); setDepositAddress(''); setStatusText(''); setMsg(null)
+    setReference(''); setDepositAddress(''); setDepositAmount(null); setTreasuryAddress(''); setStatusText(''); setMsg(null)
   }
 
   const copyAddress = () => {
@@ -178,25 +177,51 @@ export default function AirtimePage() {
 
   const isValidPhone = /^(\+234|0)[789][01]\d{8}$/.test(phone)
   const minAmount = NETWORKS.find(n => n.value === network)?.min || '₦5'
+  const canCreate = !!(network && phone && amountNgn && isValidPhone && totalUsdc && address && pin.length >= 4)
 
   return (
-    <main className="min-h-screen bg-[#ffffff] px-4 sm:px-6 lg:px-8 py-6">
-      <div className="max-w-2xl mx-auto">
+    <main className="min-h-screen bg-[#fbfdfe] px-4 sm:px-6 lg:px-8 py-6">
+      <div className="max-w-xl mx-auto">
         {/* Header */}
         <div className="mb-8">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white">
-              <span className="text-xs font-bold">A</span>
+          <div className="flex items-center gap-2 mb-3">
+            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-white shadow-sm">
+              <Phone size={20} strokeWidth={2.5} />
             </div>
-            <h1 className="text-2xl font-bold text-secondary">Buy Airtime</h1>
+            <div>
+              <h1 className="text-2xl font-bold text-secondary tracking-tight">Buy Airtime</h1>
+              <p className="text-textLight text-sm">Top up any Nigerian number with USDC from your wallet.</p>
+            </div>
           </div>
-          <p className="text-textLight text-sm">Top up any Nigerian number with USDC from your wallet.</p>
         </div>
 
-        {/* Quote Step */}
+        {/* Step indicator */}
+        <div className="flex items-center gap-2 mb-8">
+          {[ 'quote', 'confirm', 'pay', 'verify', 'done' ].map((s, i) => {
+            const active = step === s
+            const completed = ['quote', 'confirm', 'pay', 'verify'].indexOf(s) < ['quote', 'confirm', 'pay', 'verify'].indexOf(step)
+            return (
+              <div key={s} className="flex items-center gap-2">
+                {i > 0 && <div className={`w-px h-2 ${completed || active ? 'bg-primary' : 'bg-[#e5e7eb]'}`} />}
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
+                  active ? 'bg-primary text-white shadow-md' :
+                  completed ? 'bg-[#10b981] text-white' :
+                  'bg-[#f3f4f6] text-textLight border border-[#e5e7eb]'
+                }`}>
+                  {completed ? <CheckCircle2 size={14} strokeWidth={2.5} /> : String.fromCharCode(65 + i)}
+                </div>
+                <span className={`text-xs font-medium ${active ? 'text-primary' : 'text-textLight'}`}>
+                  {s === 'quote' ? 'Details' : s === 'confirm' ? 'Confirm' : s === 'pay' ? 'Pay' : s === 'verify' ? 'Verifying' : 'Done'}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Quote Step - No PIN here */}
         {step === 'quote' && (
-          <div className="bg-white rounded-2xl border border-border p-6 sm:p-8 shadow-sm mb-6">
-            <h2 className="text-sm font-semibold text-textLight uppercase tracking-wider mb-6">1. Order details</h2>
+          <div className="bg-white rounded-2xl border border-[#e5e7eb] p-6 sm:p-8 shadow-sm mb-6">
+            <h2 className="text-xs font-bold text-textLight uppercase tracking-wider mb-6">1. Order details</h2>
 
             {/* Network selection */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -204,10 +229,10 @@ export default function AirtimePage() {
                 <button
                   key={n.value}
                   onClick={() => setNetwork(n.value)}
-                  className={`flex flex-col items-center justify-center gap-1 px-3 py-3 rounded-xl border transition-all ${
+                  className={`flex flex-col items-center justify-center gap-1 px-3 py-3.5 rounded-xl border transition-all ${
                     network === n.value
                       ? `border-${n.color.replace('bg-', '').replace('-500', '-600')} bg-${n.color} text-white shadow-sm`
-                      : `border-border text-text hover:border-primary hover:bg-orange-50`
+                      : `border-[#e5e7eb] text-text hover:border-primary hover:bg-[#f8fafc]`
                   }`}
                 >
                   <span className={`text-xs font-bold ${n.text}`}>{n.label}</span>
@@ -218,50 +243,37 @@ export default function AirtimePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
               <div>
-                <label className="block text-xs font-semibold text-textLight mb-2">Phone number</label>
+                <label className="block text-xs font-bold text-textLight mb-2">Phone number</label>
                 <input
                   type="tel"
                   value={phone}
                   onChange={e => setPhone(e.target.value.replace(/\D/g, ''))}
                   placeholder="08031234567"
                   maxLength={11}
-                  className={`w-full px-4 py-3 rounded-lg border transition-colors ${
-                    isValidPhone ? 'border-success focus:border-success focus:ring-1 focus:ring-success/20' : 'border-border focus:border-primary focus:ring-1 focus:ring-primary/10'
+                  className={`w-full px-4 py-3.5 rounded-xl border transition-colors ${
+                    isValidPhone ? 'border-success focus:border-success focus:ring-1 focus:ring-success/10' : 'border-[#e5e7eb] focus:border-primary focus:ring-1 focus:ring-primary/10'
                   } text-secondary`}
                 />
-                <p className="text-[10px] text-textLight mt-1">Nigerian number (0803, 0805, etc.)</p>
+                <p className="text-[10px] text-textLight mt-1.5">Nigerian number (0803, 0805, etc.)</p>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-textLight mb-2">Security PIN</label>
+                <label className="block text-xs font-bold text-textLight mb-2">Amount (NGN)</label>
                 <input
-                  type="password"
-                  value={pin}
-                  onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="••••"
-                  maxLength={4}
-                  className={`w-full px-4 py-3 rounded-lg border border-border transition-colors focus:border-primary focus:ring-1 focus:ring-primary/10 text-secondary`}
+                  type="number"
+                  value={amountNgn}
+                  onChange={e => setAmountNgn(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="e.g. 500"
+                  className="w-full px-4 py-3.5 rounded-xl border border-[#e5e7eb] transition-colors focus:border-primary focus:ring-1 focus:ring-primary/10 text-secondary"
                 />
-                <p className="text-[10px] text-textLight mt-1">Your ZeroSpend 2FA PIN</p>
+                <p className="text-[10px] text-textLight mt-1.5">Min {minAmount} airtime</p>
               </div>
             </div>
 
-            <div className="mb-6">
-              <label className="block text-xs font-semibold text-textLight mb-2">Amount (NGN)</label>
-              <input
-                type="number"
-                value={amountNgn}
-                onChange={e => setAmountNgn(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="e.g. 500"
-                className="w-full px-4 py-3 rounded-lg border border-border transition-colors focus:border-primary focus:ring-1 focus:ring-primary/10 text-secondary"
-              />
-              <p className="text-[10px] text-textLight mt-1">Min {minAmount} airtime</p>
-            </div>
-
-            {/* Fee breakdown */}
+            {/* Fee preview */}
             {totalUsdc != null && (
               <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-5 mb-6">
                 <div className="flex justify-between items-center mb-2">
-                  <span className="text-sm font-semibold text-secondary">Airtime cost</span>
+                  <span className="text-sm font-bold text-secondary">Airtime cost</span>
                   <span className="text-sm font-medium text-secondary">{Number(amountNgn || 0).toLocaleString()} NGN</span>
                 </div>
                 <div className="flex justify-between items-center mb-1">
@@ -280,47 +292,111 @@ export default function AirtimePage() {
             )}
 
             <button
-              onClick={createOrder}
-              disabled={busy || !network || !phone || !amountNgn || !isValidPhone || !totalUsdc || !address || pin.length < 4}
-              className={`w-full py-4 rounded-xl text-lg font-bold transition-all ${
-                (busy || !network || !phone || !amountNgn || !isValidPhone || !totalUsdc || !address || pin.length < 4)
-                  ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
+              onClick={() => setStep('confirm')}
+              disabled={busy || !network || !phone || !amountNgn || !isValidPhone || !totalUsdc || !address}
+              className={`w-full py-4.5 rounded-xl text-lg font-bold transition-all ${
+                (busy || !network || !phone || !amountNgn || !isValidPhone || !totalUsdc || !address)
+                  ? 'bg-[#e5e7eb] text-textLight cursor-not-allowed'
                   : 'bg-primary text-white hover:bg-[#0a4d45] shadow-md hover:shadow-lg'
               }`}
             >
-              {busy ? 'Creating order…' : 'Create Order'}
+              {busy ? 'Creating order…' : 'Next: Confirm'}
             </button>
 
             {!address && (
-              <div className="mt-4 p-3 rounded-lg bg-orange-50 border border-orange-200 flex items-start gap-3">
+              <div className="mt-4 p-3.5 rounded-lg bg-orange-50 border border-orange-100 flex items-start gap-3">
                 <Info className="w-4 h-4 text-orange-600 mt-0.5" />
-                <p className="text-xs text-orange-800 leading-relaxed">Connect your Privy Solana wallet to pay for airtime.</p>
+                <p className="text-xs text-orange-800 leading-relaxed">Connect your Privy Solana wallet to pay.</p>
               </div>
             )}
           </div>
         )}
 
+        {/* Confirm Step - PIN appears here */}
+        {step === 'confirm' && (
+          <div className="bg-white rounded-2xl border border-[#e5e7eb] p-6 sm:p-8 shadow-sm mb-6">
+            <h2 className="text-xs font-bold text-textLight uppercase tracking-wider mb-6">2. Confirm & authorize</h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+              <div>
+                <label className="block text-xs font-bold text-textLight mb-2">Security PIN</label>
+                <input
+                  type="password"
+                  value={pin}
+                  onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••"
+                  maxLength={4}
+                  className={`w-full px-4 py-3.5 rounded-xl border border-[#e5e7eb] transition-colors focus:border-primary focus:ring-1 focus:ring-primary/10 text-secondary`}
+                />
+                <p className="text-[10px] text-textLight mt-1.5">Your ZeroSpend 2FA PIN</p>
+              </div>
+              <div className="flex items-end">
+                <ShieldCheck className="w-8 h-8 text-primary" />
+              </div>
+            </div>
+
+            <div className="bg-[#f8fafc] border border-[#e5e7eb] rounded-xl p-5 mb-6">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm font-bold text-secondary">Airtime cost</span>
+                <span className="text-sm font-medium text-secondary">{Number(amountNgn || 0).toLocaleString()} NGN</span>
+              </div>
+              <div className="flex justify-between items-center mb-1">
+                <span className="text-sm text-textLight">USDC needed</span>
+                <span className="text-sm font-medium text-secondary">{usdcAmount!.toFixed(4)} USDC</span>
+              </div>
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-xs text-orange-600 font-medium">ZeroSpend fee (10%)</span>
+                <span className="text-xs font-medium text-orange-600">+{feeUsdc!.toFixed(4)} USDC</span>
+              </div>
+              <div className="flex justify-between items-center pt-2 border-t border-[#e5e7eb]/50">
+                <span className="font-bold text-secondary">Total USDC</span>
+                <span className="font-bold text-success">{totalUsdc!.toFixed(4)} USDC</span>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setStep('quote')}
+                className="flex-1 py-4.5 rounded-xl border border-[#e5e7eb] text-sm font-medium text-textLight hover:bg-[#f8fafc] transition-all"
+              >
+                Back
+              </button>
+              <button
+                onClick={createOrder}
+                disabled={busy || pin.length < 4}
+                className={`flex-1 py-4.5 rounded-xl text-lg font-bold transition-all ${
+                  (busy || pin.length < 4)
+                    ? 'bg-[#e5e7eb] text-textLight cursor-not-allowed'
+                    : 'bg-primary text-white hover:bg-[#0a4d45] shadow-md hover:shadow-lg'
+                }`}
+              >
+                {busy ? 'Authorizing…' : 'Confirm & Pay'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Pay Step */}
         {step === 'pay' && (
-          <div className="bg-white rounded-2xl border border-border p-6 sm:p-8 shadow-sm mb-6">
-            <h2 className="text-sm font-semibold text-textLight uppercase tracking-wider mb-6">2. Pay from wallet</h2>
+          <div className="bg-white rounded-2xl border border-[#e5e7eb] p-6 sm:p-8 shadow-sm mb-6">
+            <h2 className="text-xs font-bold text-textLight uppercase tracking-wider mb-6">3. Pay from wallet</h2>
 
             <div className="bg-[#fef2f2] border border-[#fecaca] rounded-xl p-4 mb-6 flex items-center gap-3">
               <AlertCircle className="w-5 h-5 text-red-600" />
               <div>
-                <p className="text-sm font-semibold text-red-800">Send USDC to deposit address</p>
+                <p className="text-sm font-bold text-red-800">Send USDC to deposit address</p>
                 <p className="text-xs text-red-600 mt-1">Your Solana wallet must hold enough USDC to cover this payment.</p>
               </div>
             </div>
 
-              <div className="space-y-3 mb-6">
+            <div className="space-y-3 mb-6">
               <div className="flex justify-between items-center">
                 <span className="text-sm font-medium text-secondary">Deposit address</span>
                 <button onClick={copyAddress} className="text-xs text-primary hover:underline flex items-center gap-1">
                   <Copy size={14} /> Copy
                 </button>
               </div>
-              <div className="flex items-center gap-2 bg-[#f8fafc] border border-border rounded-lg p-3">
+              <div className="flex items-center gap-2 bg-[#f8fafc] border border-[#e5e7eb] rounded-xl p-3">
                 <span className="text-xs font-mono text-text truncate">{depositAddress}</span>
               </div>
               <div className="flex justify-between items-center">
@@ -331,7 +407,7 @@ export default function AirtimePage() {
                 <span className="text-sm font-medium text-secondary">ZeroSpend fee (to treasury)</span>
                 <span className="text-sm font-medium text-secondary">{feeUsdc!.toFixed(4)} USDC</span>
               </div>
-              <div className="flex justify-between items-center pt-2 border-t border-[#bbf7d0]/50">
+              <div className="flex justify-between items-center pt-2 border-t border-[#e5e7eb]/50">
                 <span className="font-bold text-secondary">Total USDC</span>
                 <span className="font-bold text-success">{(((depositAmount ?? usdcAmount) || 0) + feeUsdc!).toFixed(4)} USDC</span>
               </div>
@@ -341,21 +417,21 @@ export default function AirtimePage() {
             <button
               onClick={payFromWallet}
               disabled={busy || !depositAddress}
-              className={`w-full py-4 rounded-xl text-lg font-bold transition-all ${
-                (busy || !depositAddress) ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-primary text-white hover:bg-[#0a4d45] shadow-md hover:shadow-lg'
+              className={`w-full py-4.5 rounded-xl text-lg font-bold transition-all ${
+                (busy || !depositAddress) ? 'bg-[#e5e7eb] text-textLight cursor-not-allowed' : 'bg-primary text-white hover:bg-[#0a4d45] shadow-md hover:shadow-lg'
               }`}
             >
               {busy ? 'Sending USDC…' : 'Pay from Wallet'}
             </button>
-            <button onClick={reset} className="w-full py-3 rounded-lg border border-border text-sm font-medium text-textLight hover:bg-gray-50 mt-3">Start over</button>
+            <button onClick={() => setStep('quote')} className="w-full py-3.5 rounded-xl border border-[#e5e7eb] text-sm font-medium text-textLight hover:bg-[#f8fafc] mt-3">Start over</button>
           </div>
         )}
 
         {/* Verify Step */}
         {step === 'verify' && (
-          <div className="bg-white rounded-2xl border border-border p-6 sm:p-8 shadow-sm text-center mb-6">
+          <div className="bg-white rounded-2xl border border-[#e5e7eb] p-6 sm:p-8 shadow-sm text-center mb-6">
             <div className="w-16 h-16 rounded-full bg-[#f0fdf4] flex items-center justify-center mx-auto mb-4">
-              <RefreshCw size={28} className="text-success animate-spin" />
+              <Clock size={28} className="text-success animate-spin" />
             </div>
             <h3 className="text-lg font-bold text-secondary mb-2">Verifying delivery…</h3>
             <p className="text-textLight text-sm mb-4">We’re confirming your USDC payment and airtime delivery.</p>
@@ -370,7 +446,7 @@ export default function AirtimePage() {
         {step === 'done' && (
           <div className="bg-white rounded-2xl border border-[#bbf7d0] p-6 sm:p-8 shadow-sm text-center mb-6">
             <div className="w-16 h-16 rounded-full bg-[#f0fdf4] flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 size={28} className="text-success" />
+              <ShieldCheck size={28} className="text-success" />
             </div>
             <h3 className="text-lg font-bold text-secondary mb-2">Airtime delivered ✅</h3>
             <p className="text-textLight text-sm mb-6">{phone} received {Number(amountNgn || 0).toLocaleString()} NGN airtime on {network}.</p>
@@ -380,7 +456,7 @@ export default function AirtimePage() {
 
         {/* Message toast */}
         {msg && (
-          <div className={`mt-4 p-3 rounded-lg text-sm font-medium flex items-center gap-2 ${
+          <div className={`mt-4 p-3.5 rounded-lg text-sm font-medium flex items-center gap-2 ${
             msg.ok ? 'bg-[#f0fdf4] text-success border border-[#bbf7d0]' : 'bg-[#fef2f2] text-red-600 border border-[#fecaca]'
           }`}>
             {msg.ok ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
