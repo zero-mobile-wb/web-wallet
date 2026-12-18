@@ -49,6 +49,7 @@ export default function AirtimePage() {
 
   const [reference, setReference] = useState<string>('')
   const [depositAddress, setDepositAddress] = useState<string>('')
+  const [depositAmount, setDepositAmount] = useState<number | null>(null)
   const [treasuryAddress, setTreasuryAddress] = useState<string>('')
   const [statusText, setStatusText] = useState<string>('')
 
@@ -91,9 +92,10 @@ export default function AirtimePage() {
       })
       setReference(res?.reference || res?.data?.reference || '')
       setDepositAddress(res?.deposit?.address || res?.data?.depositAddress || '')
+      setDepositAmount(res?.deposit?.amount || res?.data?.deposit?.amount || null)
       setTreasuryAddress(res?.treasury?.address || res?.data?.treasury?.address || '')
       setStep('pay')
-      setMsg({ ok: true, text: `Order created. Pay ${usdcAmount!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee.` })
+      setMsg({ ok: true, text: `Order created. Pay ${(depositAmount ?? usdcAmount)!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee.` })
     } catch (e: any) {
       setMsg({ ok: false, text: e?.body?.details?.data?.message || e?.body?.details?.message || e?.message || 'Could not create order' })
     } finally { setBusy(false) }
@@ -120,7 +122,7 @@ export default function AirtimePage() {
       const tx = new Transaction()
       if (!toInfo1) tx.add(createAssociatedTokenAccountInstruction(owner, toAta1, dest1, mint))
       if (!toInfo2) tx.add(createAssociatedTokenAccountInstruction(owner, toAta2, dest2, mint))
-      tx.add(createTransferInstruction(fromAta, toAta1, owner, Math.round(usdcAmount! * 10 ** 6)))
+      tx.add(createTransferInstruction(fromAta, toAta1, owner, Math.round((depositAmount ?? usdcAmount!) * 10 ** 6)))
       tx.add(createTransferInstruction(fromAta, toAta2, owner, Math.round(feeUsdc! * 10 ** 6)))
       tx.feePayer = owner
       tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
@@ -128,7 +130,7 @@ export default function AirtimePage() {
       const signed = await signSolanaTransaction(tx)
       await connection.sendRawTransaction(signed.serialize())
 
-      setMsg({ ok: true, text: `Paid ${usdcAmount!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee. Verifying…` })
+      setMsg({ ok: true, text: `Paid ${(depositAmount ?? usdcAmount)!.toFixed(4)} USDC + ${feeUsdc!.toFixed(4)} USDC fee. Verifying…` })
       pollStatus()
     } catch (e: any) {
       setStep('quote')
@@ -311,7 +313,7 @@ export default function AirtimePage() {
               </div>
             </div>
 
-            <div className="space-y-3 mb-6">
+              <div className="space-y-3 mb-6">
               <div className="flex justify-between items-center">
                 <span className="text-sm font-medium text-secondary">Deposit address</span>
                 <button onClick={copyAddress} className="text-xs text-primary hover:underline flex items-center gap-1">
@@ -322,10 +324,18 @@ export default function AirtimePage() {
                 <span className="text-xs font-mono text-text truncate">{depositAddress}</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-sm font-medium text-secondary">Amount</span>
-                <span className="text-sm font-bold text-secondary">{totalUsdc!.toFixed(4)} USDC</span>
+                <span className="text-sm font-medium text-secondary">Airtime cost (to Bitrefill)</span>
+                <span className="text-sm font-bold text-secondary">{((depositAmount ?? usdcAmount) || 0).toFixed(4)} USDC</span>
               </div>
-              <p className="text-[10px] text-textLight">Solana (USDC) · send exact amount · no memo needed</p>
+              <div className="flex justify-between items-center">
+                <span className="text-sm font-medium text-secondary">ZeroSpend fee (to treasury)</span>
+                <span className="text-sm font-medium text-secondary">{feeUsdc!.toFixed(4)} USDC</span>
+              </div>
+              <div className="flex justify-between items-center pt-2 border-t border-[#bbf7d0]/50">
+                <span className="font-bold text-secondary">Total USDC</span>
+                <span className="font-bold text-success">{(((depositAmount ?? usdcAmount) || 0) + feeUsdc!).toFixed(4)} USDC</span>
+              </div>
+              <p className="text-[10px] text-textLight">Solana (USDC) · send exact amounts · no memo needed</p>
             </div>
 
             <button
