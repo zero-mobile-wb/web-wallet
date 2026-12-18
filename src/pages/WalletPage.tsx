@@ -11,9 +11,9 @@ import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
 import { env } from '../lib/env'
-import { Plus, Send, ArrowUpCircle, ArrowDownCircle, CreditCard, RefreshCw } from 'lucide-react'
+import { Plus, Send, ArrowUpCircle, ArrowDownCircle, CreditCard, RefreshCw, Phone } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 
 const RPC = env.rpcFastUrl
 
@@ -30,6 +30,7 @@ type Action =
   | 'offramp'
   | 'send-naira'
   | 'receive'
+  | 'airtime'
 type StepStatus = 'pending' | 'active' | 'loading' | 'done' | 'error'
 type TokenOpt = { mint: string; symbol: string; amount: number; decimals: number }
 type Deposit = { account_number?: string; bank_code?: string; bank_name?: string; address?: string; reference?: string }
@@ -40,6 +41,7 @@ const ACTIONS: { id: Action; label: string; icon: React.ReactNode }[] = [
   { id: 'offramp', label: 'Offramp', icon: <ArrowDownCircle size={24} strokeWidth={2} stroke="currentColor" /> },
   { id: 'send-naira', label: 'Send Naira', icon: <CreditCard size={24} strokeWidth={2} stroke="currentColor" /> },
   { id: 'receive', label: 'Receive USDC', icon: <RefreshCw size={24} strokeWidth={2} stroke="currentColor" /> },
+  { id: 'airtime', label: 'Buy Airtime', icon: <Phone size={24} strokeWidth={2} stroke="currentColor" /> },
 ]
 
 const FLOWS: Record<Action, { key: string; title: string }[]> = {
@@ -155,10 +157,6 @@ export default function WalletPage() {
   const [accountName, setAccountName] = useState('')
   const [resolving, setResolving] = useState(false)
 
-  const flow = FLOWS[active]
-  const isTrade = active === 'onramp' || active === 'offramp'
-  const onQuoteStep = isTrade && stepIndex === 0
-
   const resetFlow = useCallback((a: Action) => {
     setActive(a)
     setStepIndex(0)
@@ -191,10 +189,18 @@ export default function WalletPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.bitnobVirtualAccount?.account_number])
 
+  const [searchParams] = useSearchParams()
+
   useEffect(() => {
-    resetFlow(active)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    const action = (searchParams.get('action') || '') as Action
+    if (action && FLOWS[action]) {
+      resetFlow(action)
+    }
+  }, [searchParams, resetFlow])
+
+  const flow = FLOWS[active]
+  const isTrade = active === 'onramp' || active === 'offramp'
+  const onQuoteStep = isTrade && stepIndex === 0
 
   useEffect(() => {
     let mounted = true
@@ -793,7 +799,7 @@ export default function WalletPage() {
             {ACTIONS.map((a) => (
               <button
                 key={a.id}
-                onClick={() => resetFlow(a.id)}
+                onClick={() => { if (a.id === 'airtime') navigate('/airtime'); else resetFlow(a.id) }}
                 className={`aspect-square rounded-xl border flex flex-col items-center justify-center gap-1 p-2 transition-all ${
                   active === a.id
                     ? 'bg-green-50 border-green-800 text-green-800'
@@ -873,7 +879,7 @@ export default function WalletPage() {
             {ACTIONS.map((a) => (
               <button
                 key={a.id}
-                onClick={() => { resetFlow(a.id); setMenuOpen(false) }}
+                onClick={() => { if (a.id === 'airtime') { navigate('/airtime'); setMenuOpen(false); } else { resetFlow(a.id); setMenuOpen(false); } }}
                 className={`block w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-gray-100 ${
                   active === a.id ? 'bg-gray-100 font-semibold' : ''
                 }`}

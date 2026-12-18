@@ -15,8 +15,12 @@ import {
   CreditCard,
   Phone,
   List,
+  ChevronDown,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  RefreshCw,
 } from 'lucide-react'
-import { NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { NavLink, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { usePrivy } from '@privy-io/react-auth'
 import { mapPrivyUser, usePrivyAuth } from '../../lib/privy.tsx'
 import { useAuth } from '../../contexts/AuthContext'
@@ -33,7 +37,6 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/wallet', label: 'Actions', icon: ArrowLeftRight },
-  { href: '/airtime', label: 'Buy Airtime', icon: Phone },
   { href: '/tokens', label: 'Tokens', icon: Wallet },
   { href: '/payout', label: 'Payout', icon: Send },
   { href: '/transactions', label: 'Transactions', icon: FileText },
@@ -64,8 +67,19 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
   const navigate = useNavigate()
   const location = useLocation()
 
-  const [vaBalance, setVaBalance] = useState<number | null>(null)
-  const [balanceLoading, setBalanceLoading] = useState(false)
+const [vaBalance, setVaBalance] = useState<number | null>(null)
+const [balanceLoading, setBalanceLoading] = useState(false)
+const [actionsOpen, setActionsOpen] = useState(false)
+const [searchParams] = useSearchParams()
+
+const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'send-token', label: 'Send Token', icon: Send },
+  { id: 'onramp', label: 'Onramp', icon: ArrowUpCircle },
+  { id: 'offramp', label: 'Offramp', icon: ArrowDownCircle },
+  { id: 'send-naira', label: 'Send Naira', icon: CreditCard },
+  { id: 'receive', label: 'Receive USDC', icon: RefreshCw },
+  { id: 'airtime', label: 'Buy Airtime', icon: Phone },
+]
 
   const loadBalance = useCallback(() => {
     if (!account?.bitnobVirtualAccount?.account_number) return
@@ -122,6 +136,61 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
 
       <nav className="p-3 space-y-1">
         {!(account?.isMerchant && account?.merchantProfile?.isActive) && NAV.map((item) => {
+          if (item.href === '/wallet') {
+            const Icon = item.icon
+            const activeFlow = (searchParams.get('action') || '') as string
+            const isWallet = location.pathname === '/wallet'
+            return (
+              <div key={item.href} className="space-y-1">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (mobileOpen) onMobileClose()
+                    setActionsOpen((o) => !o)
+                  }}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                    isWallet ? 'bg-green-800 text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-black'
+                  }`}
+                >
+                  <Icon className="w-5 h-5 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                  <ChevronDown
+                    className={`w-4 h-4 ml-auto shrink-0 transition-transform duration-200 ${actionsOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {actionsOpen && !collapsed && (
+                  <div className="ml-8 space-y-0.5 border-l-2 border-gray-100 pl-3">
+                    {ACTION_ITEMS.map((a) => {
+                      const AIcon = a.icon
+                      const itemActive = activeFlow === a.id || (activeFlow === '' && a.id === 'offramp')
+                      return (
+                        <button
+                          key={a.id}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setActionsOpen(false)
+                            if (mobileOpen) onMobileClose()
+                          if (a.id === 'airtime') navigate('/airtime')
+                          else if (a.id === 'receive') navigate('/receive')
+                          else navigate(`/wallet?action=${a.id}`, { replace: true })
+                          }}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                            itemActive
+                              ? 'bg-green-800 text-white'
+                              : 'text-gray-600 hover:bg-gray-50 hover:text-black'
+                          }`}
+                        >
+                          <AIcon className="w-4 h-4 shrink-0" />
+                          <span>{a.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )
+          }
+
           const Icon = item.icon
           return (
             <NavLink
