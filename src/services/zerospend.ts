@@ -197,8 +197,26 @@ export const zerospendApi = {
     post('/api/bitrefill/airtime/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
 
   // GET /api/bitrefill/airtime/:reference/status — poll airtime order status
-  airtimeStatus: (reference: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; phone: string; network: string; depositAddress: string; bitrefillStatus?: string; bitrefillInvoiceId?: string; createdAt: string; updatedAt: string }>(
-    `/api/bitrefill/airtime/${encodeURIComponent(reference)}/status`
+  airtimeStatus: (reference: string, token?: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; bundle?: string | null; phone: string; network: string; depositAddress: string; bitrefillStatus?: string; bitrefillInvoiceId?: string; createdAt: string; updatedAt: string }>(
+    `/api/bitrefill/airtime/${encodeURIComponent(reference)}/status`,
+    token
+  ),
+
+  // GET /api/bitrefill/data/plans?network=Airtel — data bundles for a network
+  dataPlans: (network: string, token?: string) =>
+    get<{ success: true; network: string; available: boolean; plans: { id: string; value: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number }[] }>(
+      `/api/bitrefill/data/plans?network=${encodeURIComponent(network)}`,
+      token
+    ),
+
+  // POST /api/bitrefill/data/initialize — create data order via Bitrefill (requires auth + 2FA)
+  dataInitialize: (token: string, twoFactorToken: string, body: { packageId: string; phone: string; network: string }) =>
+    post('/api/bitrefill/data/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // GET /api/bitrefill/data/:reference/status — poll data order status
+  dataStatus: (reference: string, token?: string) => get<{ success: true; status: string; ngnAmount: number; usdcAmount: number; feeUsdc: number; totalUsdc: number; type: string; bundle?: string | null; phone: string; network: string; depositAddress: string; bitrefillStatus?: string; bitrefillInvoiceId?: string; createdAt: string; updatedAt: string }>(
+    `/api/bitrefill/data/${encodeURIComponent(reference)}/status`,
+    token
   ),
 
   // GET /api/zerospend/banks — Nigerian bank list

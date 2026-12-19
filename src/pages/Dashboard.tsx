@@ -89,7 +89,7 @@ export default function Dashboard() {
             // must not block the activity list (and vice versa).
             const [balances, activity] = await Promise.all([
               solanaApi.getTokenBalances(walletAddress),
-              solanaApi.getRecentActivity(walletAddress, 10),
+              solanaApi.getRecentActivity(walletAddress, 100),
             ])
             const tokenList: TokenBalance[] = []
             for (const b of balances) {
@@ -111,9 +111,9 @@ export default function Dashboard() {
           // merged with live Bitnob VA transactions, deduped by reference —
           // rendered with the same table + statuses as /transactions.
           const [serverTxs, vaTxs] = await Promise.all([
-            zerospendApi.transactions(token, 50).catch(() => [] as any[]),
+            zerospendApi.transactions(token, 200).catch(() => [] as any[]),
             profile?.bitnobVirtualAccount?.account_number
-              ? zerospendApi.vaTransactions(token, 20).catch(() => [] as any[])
+              ? zerospendApi.vaTransactions(token, 100).catch(() => [] as any[])
               : Promise.resolve([] as any[]),
           ])
           if (mounted) {
@@ -121,7 +121,7 @@ export default function Dashboard() {
               mergeUnified(
                 (serverTxs as any[]).map(serverTxToUnified),
                 (vaTxs as any[]).map(vaTxToUnified),
-              ).slice(0, 10)
+              )
             )
           }
         }
@@ -158,10 +158,27 @@ export default function Dashboard() {
   const usdtLogo = tokenBalances.find(t => t.symbol === 'USDT')?.logoURI || COINGECKO_LOGOS.USDT
   const totalUsd = usdcBalance * prices.usdc + usdtBalance * prices.usdt
 
-  const chartData = [...web3Txs, ...virtualTxs].slice(0, 10).map((t, i) => ({
-    value: Number(String(t.amountText).replace(/[^0-9.]/g, '')) || 0,
-    label: `T${i + 1}`,
-  }))
+  const dayKey = (iso: string) => {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return ''
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const dailyActivity = new Map<string, { date: string; web3: number; virtual: number }>()
+  for (const t of web3Txs) {
+    const key = dayKey(t.date)
+    if (!key) continue
+    const entry = dailyActivity.get(key) || { date: key, web3: 0, virtual: 0 }
+    entry.web3 += 1
+    dailyActivity.set(key, entry)
+  }
+  for (const t of virtualTxs) {
+    const key = dayKey(t.date)
+    if (!key) continue
+    const entry = dailyActivity.get(key) || { date: key, web3: 0, virtual: 0 }
+    entry.virtual += 1
+    dailyActivity.set(key, entry)
+  }
+  const chartData = [...dailyActivity.values()].sort((a, b) => a.date.localeCompare(b.date))
 
   return (
     <div className="min-h-screen bg-white text-black">
@@ -253,7 +270,7 @@ export default function Dashboard() {
 
         <div className="space-y-6">
           <ActivityChart data={chartData} />
-          <TransactionTable web3Txs={web3Txs} virtualTxs={virtualTxs} />
+          <TransactionTable web3Txs={web3Txs.slice(0, 50)} virtualTxs={virtualTxs.slice(0, 50)} />
         </div>
 
       </main>

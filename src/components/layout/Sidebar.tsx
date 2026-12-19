@@ -20,7 +20,7 @@ import {
   ArrowDownCircle,
   RefreshCw,
 } from 'lucide-react'
-import { NavLink, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
+import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { usePrivy } from '@privy-io/react-auth'
 import { mapPrivyUser, usePrivyAuth } from '../../lib/privy.tsx'
 import { useAuth } from '../../contexts/AuthContext'
@@ -70,7 +70,6 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
 const [vaBalance, setVaBalance] = useState<number | null>(null)
 const [balanceLoading, setBalanceLoading] = useState(false)
 const [actionsOpen, setActionsOpen] = useState(false)
-const [searchParams] = useSearchParams()
 
 const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'send-token', label: 'Send Token', icon: Send },
@@ -138,8 +137,10 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
         {!(account?.isMerchant && account?.merchantProfile?.isActive) && NAV.map((item) => {
           if (item.href === '/wallet') {
             const Icon = item.icon
-            const activeFlow = (searchParams.get('action') || '') as string
-            const isWallet = location.pathname === '/wallet'
+            const isWallet =
+              location.pathname === '/wallet' ||
+              location.pathname === '/airtime' ||
+              location.pathname === '/receive'
             return (
               <div key={item.href} className="space-y-1">
                 <button
@@ -148,7 +149,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
                     if (mobileOpen) onMobileClose()
                     setActionsOpen((o) => !o)
                   }}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
                     isWallet ? 'bg-green-800 text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-black'
                   }`}
                 >
@@ -162,23 +163,17 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
                   <div className="ml-8 space-y-0.5 border-l-2 border-gray-100 pl-3">
                     {ACTION_ITEMS.map((a) => {
                       const AIcon = a.icon
-                      const itemActive = activeFlow === a.id || (activeFlow === '' && a.id === 'offramp')
                       return (
                         <button
                           key={a.id}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setActionsOpen(false)
                             if (mobileOpen) onMobileClose()
                           if (a.id === 'airtime') navigate('/airtime')
                           else if (a.id === 'receive') navigate('/receive')
                           else navigate(`/wallet?action=${a.id}`, { replace: true })
                           }}
-                          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                            itemActive
-                              ? 'bg-green-800 text-white'
-                              : 'text-gray-600 hover:bg-gray-50 hover:text-black'
-                          }`}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-50 hover:text-black"
                         >
                           <AIcon className="w-4 h-4 shrink-0" />
                           <span>{a.label}</span>

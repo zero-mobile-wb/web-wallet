@@ -68,6 +68,13 @@ const FLOWS: Record<Action, { key: string; title: string }[]> = {
     { key: 'done', title: 'Complete' },
   ],
   receive: [{ key: 'open', title: 'Open receive' }],
+  airtime: [
+    { key: 'quote', title: 'Enter details' },
+    { key: 'confirm', title: 'Authorize with PIN' },
+    { key: 'pay', title: 'Pay with wallet' },
+    { key: 'verify', title: 'Verify delivery' },
+    { key: 'done', title: 'Complete' },
+  ],
   'send-token': [
     { key: 'prepare', title: 'Prepare transaction' },
     { key: 'review', title: 'Review recipient' },
@@ -185,6 +192,9 @@ export default function WalletPage() {
     // Receive actions navigate to the Receive page instead of the flow system.
     if (a === 'receive') {
       navigate('/receive')
+    }
+    if (a === 'airtime') {
+      navigate('/airtime')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.bitnobVirtualAccount?.account_number])

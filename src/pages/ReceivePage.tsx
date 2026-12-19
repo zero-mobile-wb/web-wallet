@@ -7,18 +7,23 @@ import { usePrivyChains } from '../lib/privy'
 import { mapPrivyUser } from '../lib/privy.tsx'
 import { solanaApi } from '../services/solana'
 import {
-  getCctpFees,
-  calculateCctpFees,
+  selectCctpTransferParams,
   solanaAddressToBytes32,
   evmAddressToBytes32,
   bs58Decode,
   CCTP_DOMAIN,
   pollAttestation,
   DEPOSIT_FOR_BURN_ABI,
+  ERC20_APPROVE_ABI,
+  ERC20_ALLOWANCE_ABI,
 } from '../services/cctp'
 import { env } from '../lib/env'
+import solanaLogo from '../assets/chains/solana.svg'
+import baseLogo from '../assets/chains/base.svg'
+import stellarLogo from '../assets/chains/stellar.svg'
 import { encodeFunctionData } from 'viem'
-import { PublicKey, Connection, Transaction } from '@solana/web3.js'
+import { PublicKey, Connection, Transaction, TransactionInstruction, SystemProgram } from '@solana/web3.js'
+import { createAssociatedTokenAccountInstruction } from '@solana/spl-token'
 import {
   Contract,
   Address,
@@ -45,9 +50,9 @@ interface ChainInfo {
 }
 
 const CHAIN_LOGOS: Record<'solana' | 'base' | 'stellar', string> = {
-  solana: 'https://cryptologos.cc/logos/solana-sol-logo.svg',
-  base: 'https://icons.llamao.fi/icons/chains/rsz_base.jpg',
-  stellar: 'https://cryptologos.cc/logos/stellar-xlm-logo.svg',
+  solana: solanaLogo,
+  base: baseLogo,
+  stellar: stellarLogo,
 }
 
 const CHAIN_CONFIG: Record<'solana' | 'base' | 'stellar', { 
@@ -220,80 +225,51 @@ export default function ReceivePage() {
     }
   }, [selectedBridgeChain, bridgeAmount, chains, watchStatus])
 
-  async function bridgeBaseUSDC(amount: number) {
-    const fees = await getCctpFees(CCTP_DOMAIN.Base, CCTP_DOMAIN.Solana, { forward: true, includeRecipientSetup: true })
-    const transferAmount = BigInt(Math.floor(amount * 1e6))
-    const { totalAmount } = calculateCctpFees(fees, transferAmount)
-    const solUsdcAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
-    const mintRecipient = solanaAddressToBytes32(solUsdcAta)
-
-    const maxFee = totalAmount - transferAmount
-
-    const txData = encodeFunctionData({
-      abi: DEPOSIT_FOR_BURN_ABI,
-      functionName: 'depositForBurn',
-      args: [
-        transferAmount,
-        CCTP_DOMAIN.Solana,
-        mintRecipient,
-        env.baseUsdcAddress as `0x${string}`,
-        evmAddressToBytes32(env.baseMessageTransmitter),
-        maxFee,
-        2000,
-      ],
+  async function baseRpc(method: string, params: any[]) {
+    const res = await fetch(env.baseRpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     })
-
-    const txHash = await signBaseTransaction({
-      to: env.baseTokenMessenger as `0x${string}`,
-      data: txData,
-    })
-
-    // signBaseTransaction resolves to { hash } (Privy sendTransaction), not a string.
-    const hash = typeof txHash === 'string' ? txHash : txHash?.hash ?? ''
-    setBridgeTx(hash)
-    setBridgeStatus('attesting')
-
-    const attestation = await pollAttestation(CCTP_DOMAIN.Base, hash)
-    if (attestation) {
-      await mintOnSolana(
-        CCTP_DOMAIN.Base,
-        attestation.message as `0x${string}`,
-        attestation.attestation as `0x${string}`,
-      )
-      setBridgeStatus('arrived')
-    }
+    const json = await res.json()
+    if (json?.error) throw new Error(`Base RPC error: ${json.error.message || JSON.stringify(json.error)}`)
+    return json?.result
   }
 
-  async function bridgeStellarUSDC(amount: number) {
-    const fees = await getCctpFees(CCTP_DOMAIN.Stellar, CCTP_DOMAIN.Solana, { forward: true, includeRecipientSetup: true })
-    const transferAmount = BigInt(Math.floor(amount * 1e7))
-    const { totalAmount } = calculateCctpFees(fees, transferAmount)
-    const solUsdcAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
-    const mintRecipientBytes = bs58Decode(solUsdcAta)
+  async function waitForBaseTx(hash: string) {
+    for (let i = 0; i < 240; i++) {
+      const receipt = await baseRpc('eth_getTransactionReceipt', [hash])
+      if (receipt) {
+        if (receipt.status !== '0x1') throw new Error(`Base transaction reverted: ${hash}`)
+        return receipt
+      }
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+    throw new Error(`Base transaction not confirmed in time: ${hash}`)
+  }
 
-    const stellarKp = getStellarKeypair()
-    if (!stellarKp) throw new Error('No Stellar keypair available')
+  function extractTxHash(result: any): string {
+    const hash = typeof result === 'string'
+      ? result
+      : result?.hash ?? result?.transactionHash ?? result?.receipt?.transactionHash ?? ''
+    if (!hash) throw new Error('Base transaction did not return a hash')
+    return hash
+  }
 
-    const server = new rpc.Server(env.stellarRpcUrl)
-    const account = await server.getAccount(stellarKp.publicKey())
-    const contract = new Contract(env.stellarTokenMessengerMinter)
-
+  async function submitStellarContractCall(
+    server: rpc.Server,
+    keypair: any,
+    contractId: string,
+    method: string,
+    args: any[],
+  ): Promise<string> {
+    const account = await server.getAccount(keypair.publicKey())
+    const contract = new Contract(contractId)
     const tx = new TransactionBuilder(account, {
       fee: '10000000',
       networkPassphrase: 'Public Global Stellar Network ; September 2015',
     })
-      .addOperation(
-        contract.call('deposit_for_burn', ...[
-          new Address(stellarKp.publicKey()).toScVal(),
-          nativeToScVal(transferAmount, { type: 'i128' }),
-          nativeToScVal(CCTP_DOMAIN.Solana, { type: 'u32' }),
-          xdr.ScVal.scvBytes(Buffer.from(mintRecipientBytes)),
-          new Address(env.stellarUsdcSac).toScVal(),
-          xdr.ScVal.scvBytes(Buffer.alloc(32)),
-          nativeToScVal(totalAmount - transferAmount, { type: 'i128' }),
-          nativeToScVal(2000, { type: 'u32' }),
-        ])
-      )
+      .addOperation(contract.call(method, ...args))
       .setTimeout(120)
       .build()
 
@@ -303,34 +279,141 @@ export default function ReceivePage() {
     }
 
     const prepared = rpc.assembleTransaction(tx, simulated).build()
-    prepared.sign(stellarKp)
+    prepared.sign(keypair)
 
     const sendResult = await server.sendTransaction(prepared)
     if (sendResult.status === 'ERROR') {
       throw new Error(`Stellar send failed: ${JSON.stringify(sendResult)}`)
     }
 
+    const started = Date.now()
     let getResult = await server.getTransaction(sendResult.hash)
-    while (getResult.status === 'NOT_FOUND') {
+    while (getResult.status === 'NOT_FOUND' && Date.now() - started < 120000) {
       await new Promise((resolve) => setTimeout(resolve, 2000))
       getResult = await server.getTransaction(sendResult.hash)
     }
     if (getResult.status !== 'SUCCESS') {
       throw new Error(`Stellar transaction failed: ${JSON.stringify(getResult)}`)
     }
+    return sendResult.hash
+  }
 
-    setBridgeTx(sendResult.hash)
+  async function bridgeBaseUSDC(amount: number) {
+    if (!chains.base.address) throw new Error('No Base wallet available')
+    const transferAmount = BigInt(Math.floor(amount * 1e6))
+    if (transferAmount <= 0n) throw new Error('Amount must be greater than 0')
+
+    const { maxFee, minFinalityThreshold } = await selectCctpTransferParams(
+      CCTP_DOMAIN.Base, CCTP_DOMAIN.Solana, transferAmount
+    )
+    const solUsdcAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
+    const mintRecipient = solanaAddressToBytes32(solUsdcAta)
+    const zeroCaller = '0x0000000000000000000000000000000000000000000000000000000000000000' as `0x${string}`
+
+    // Approve TokenMessengerV2 to burn the user's Base USDC if allowance is insufficient.
+    const allowanceData = encodeFunctionData({
+      abi: ERC20_ALLOWANCE_ABI,
+      functionName: 'allowance',
+      args: [chains.base.address as `0x${string}`, env.baseTokenMessenger as `0x${string}`],
+    })
+    const allowanceHex = await baseRpc('eth_call', [{ to: env.baseUsdcAddress, data: allowanceData }, 'latest'])
+    const allowance = allowanceHex ? BigInt(allowanceHex) : 0n
+    if (allowance < transferAmount) {
+      const approveRes = await signBaseTransaction({
+        to: env.baseUsdcAddress,
+        data: encodeFunctionData({
+          abi: ERC20_APPROVE_ABI,
+          functionName: 'approve',
+          args: [env.baseTokenMessenger as `0x${string}`, transferAmount],
+        }),
+      })
+      await waitForBaseTx(extractTxHash(approveRes))
+    }
+
+    const txData = encodeFunctionData({
+      abi: DEPOSIT_FOR_BURN_ABI,
+      functionName: 'depositForBurn',
+      args: [
+        transferAmount,
+        CCTP_DOMAIN.Solana,
+        mintRecipient,
+        env.baseUsdcAddress as `0x${string}`,
+        zeroCaller,
+        maxFee,
+        minFinalityThreshold,
+      ],
+    })
+
+    const depositRes = await signBaseTransaction({
+      to: env.baseTokenMessenger as `0x${string}`,
+      data: txData,
+    })
+    const hash = extractTxHash(depositRes)
+    setBridgeTx(hash)
+    await waitForBaseTx(hash)
     setBridgeStatus('attesting')
 
-    const attestation = await pollAttestation(CCTP_DOMAIN.Stellar, sendResult.hash)
-    if (attestation) {
-      await mintOnSolana(
-        CCTP_DOMAIN.Stellar,
-        attestation.message as `0x${string}`,
-        attestation.attestation as `0x${string}`,
-      )
-      setBridgeStatus('arrived')
+    const attestation = await pollAttestation(CCTP_DOMAIN.Base, hash)
+    if (!attestation?.message || !attestation?.attestation) {
+      throw new Error('Circle attestation is missing message data')
     }
+    await mintOnSolana(
+      CCTP_DOMAIN.Base,
+      attestation.message as `0x${string}`,
+      attestation.attestation as `0x${string}`,
+    )
+    setBridgeStatus('arrived')
+  }
+
+  async function bridgeStellarUSDC(amount: number) {
+    const transferAmount = BigInt(Math.floor(amount * 1e7))
+    if (transferAmount <= 0n) throw new Error('Amount must be greater than 0')
+
+    const { maxFee, minFinalityThreshold } = await selectCctpTransferParams(
+      CCTP_DOMAIN.Stellar, CCTP_DOMAIN.Solana, transferAmount
+    )
+    const solUsdcAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
+    const mintRecipientBytes = bs58Decode(solUsdcAta)
+
+    const stellarKp = getStellarKeypair()
+    if (!stellarKp) throw new Error('No Stellar keypair available')
+
+    const server = new rpc.Server(env.stellarRpcUrl)
+
+    // 1. Approve TokenMessengerMinter to spend the user's Stellar USDC SAC
+    const latestLedger = await server.getLatestLedger()
+    const expirationLedger = latestLedger.sequence + 100000
+    await submitStellarContractCall(server, stellarKp, env.stellarUsdcSac, 'approve', [
+      new Address(stellarKp.publicKey()).toScVal(),
+      new Address(env.stellarTokenMessengerMinter).toScVal(),
+      nativeToScVal(transferAmount, { type: 'i128' }),
+      nativeToScVal(expirationLedger, { type: 'u32' }),
+    ])
+
+    // 2. deposit_for_burn on Stellar CCTP TokenMessengerMinterV2
+    const hash = await submitStellarContractCall(server, stellarKp, env.stellarTokenMessengerMinter, 'deposit_for_burn', [
+      new Address(stellarKp.publicKey()).toScVal(),
+      nativeToScVal(transferAmount, { type: 'i128' }),
+      nativeToScVal(CCTP_DOMAIN.Solana, { type: 'u32' }),
+      xdr.ScVal.scvBytes(Buffer.from(mintRecipientBytes)),
+      new Address(env.stellarUsdcSac).toScVal(),
+      xdr.ScVal.scvBytes(Buffer.alloc(32)),
+      nativeToScVal(maxFee, { type: 'i128' }),
+      nativeToScVal(minFinalityThreshold, { type: 'u32' }),
+    ])
+    setBridgeTx(hash)
+    setBridgeStatus('attesting')
+
+    const attestation = await pollAttestation(CCTP_DOMAIN.Stellar, hash)
+    if (!attestation?.message || !attestation?.attestation) {
+      throw new Error('Circle attestation is missing message data')
+    }
+    await mintOnSolana(
+      CCTP_DOMAIN.Stellar,
+      attestation.message as `0x${string}`,
+      attestation.attestation as `0x${string}`,
+    )
+    setBridgeStatus('arrived')
   }
 
   async function mintOnSolana(
@@ -338,134 +421,149 @@ export default function ReceivePage() {
     messageHex: `0x${string}`,
     attestationHex: `0x${string}`,
   ) {
+    if (!chains.solana.address) throw new Error('No Solana address')
     const connection = new Connection(env.rpcFastUrl, 'confirmed')
     const userPubkey = new PublicKey(chains.solana.address)
-    if (!chains.solana.address) throw new Error('No Solana address')
 
-    // Sign via the shared Privy Solana signer — user.linkedAccounts entries
-    // are plain JSON with no signTransaction method.
     const messageBytes = Buffer.from(messageHex.replace('0x', ''), 'hex')
     const attestationBytes = Buffer.from(attestationHex.replace('0x', ''), 'hex')
+    if (messageBytes.length < 44) throw new Error('Invalid CCTP message')
 
     const messageTransmitterProgramId = new PublicKey(env.solanaMessageTransmitter)
     const tokenMessengerMinterProgramId = new PublicKey(env.solanaTokenMessengerMinter)
+    const usdcMint = new PublicKey(env.solanaUsdcMint)
 
-    // Compute Anchor discriminator for "global:receive_message"
-    const encoder = new TextEncoder()
-    const hashBuffer = await crypto.subtle.digest('SHA-256', encoder.encode('global:receive_message'))
-    const discriminator = new Uint8Array(hashBuffer.slice(0, 8))
-
-    // Borsh Vec<u8> encoding: [u32 LE length, ...bytes]
+    // Anchor discriminator for global:receive_message (from Circle's v2 IDL)
+    const discriminator = Buffer.from([38, 144, 127, 225, 31, 225, 238, 25])
     const borshVecU8 = (buf: Buffer) => {
       const len = Buffer.alloc(4)
       len.writeUInt32LE(buf.length, 0)
       return Buffer.concat([len, buf])
     }
-
     const instructionData = Buffer.concat([
-      Buffer.from(discriminator),
+      discriminator,
       borshVecU8(messageBytes),
       borshVecU8(attestationBytes),
     ])
 
-    // Derive PDAs
-    const domainIdBuf = Buffer.alloc(8)
-    domainIdBuf.writeUInt32LE(remoteDomain, 0)
+    const remoteDomainStr = String(remoteDomain)
+    const nonce = messageBytes.subarray(12, 44)
 
+    // Top-level accounts for message_transmitter_v2.receive_message
+    const [authorityPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from('message_transmitter_authority'), tokenMessengerMinterProgramId.toBuffer()],
+      messageTransmitterProgramId
+    )
+    const [messageTransmitterAccount] = PublicKey.findProgramAddressSync(
+      [Buffer.from('message_transmitter')],
+      messageTransmitterProgramId
+    )
+    const [usedNonce] = PublicKey.findProgramAddressSync(
+      [Buffer.from('used_nonce'), nonce],
+      messageTransmitterProgramId
+    )
+    const [mtEventAuthority] = PublicKey.findProgramAddressSync(
+      [Buffer.from('__event_authority')],
+      messageTransmitterProgramId
+    )
+
+    // Remaining accounts for token_messenger_minter_v2.handle_receive_*_message
     const [tokenMessenger] = PublicKey.findProgramAddressSync(
       [Buffer.from('token_messenger')],
       tokenMessengerMinterProgramId
     )
     const [remoteTokenMessenger] = PublicKey.findProgramAddressSync(
-      [Buffer.from('remote_token_messenger'), domainIdBuf],
+      [Buffer.from('remote_token_messenger'), Buffer.from(remoteDomainStr, 'utf8')],
       tokenMessengerMinterProgramId
     )
     const [tokenMinter] = PublicKey.findProgramAddressSync(
       [Buffer.from('token_minter')],
       tokenMessengerMinterProgramId
     )
-
-    const usdcMint = new PublicKey(env.solanaUsdcMint)
     const [localToken] = PublicKey.findProgramAddressSync(
       [Buffer.from('local_token'), usdcMint.toBuffer()],
       tokenMessengerMinterProgramId
     )
 
-    // sourceTokenInBase58: base58 of the source token address bytes
-    let sourceTokenBytes: Buffer
+    let remoteTokenBytes: Buffer
     if (remoteDomain === CCTP_DOMAIN.Base) {
-      const evmHex = env.baseUsdcAddress.replace('0x', '')
-      sourceTokenBytes = Buffer.from(evmHex, 'hex')
+      remoteTokenBytes = Buffer.from(evmAddressToBytes32(env.baseUsdcAddress).slice(2), 'hex')
+    } else if (remoteDomain === CCTP_DOMAIN.Stellar) {
+      remoteTokenBytes = Buffer.from(StrKey.decodeContract(env.stellarUsdcSac))
     } else {
-      sourceTokenBytes = Buffer.from(StrKey.decodeContract(env.stellarUsdcSac))
+      throw new Error(`Unsupported CCTP source domain: ${remoteDomain}`)
     }
-    const sourceTokenBase58 = bs58Encode(sourceTokenBytes)
     const [tokenPair] = PublicKey.findProgramAddressSync(
-      [Buffer.from('token_pair'), domainIdBuf, Buffer.from(sourceTokenBase58, 'utf8')],
+      [Buffer.from('token_pair'), Buffer.from(remoteDomainStr, 'utf8'), remoteTokenBytes],
       tokenMessengerMinterProgramId
     )
-
-    const userAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
-    const userTokenAccount = new PublicKey(userAta)
 
     const [custodyTokenAccount] = PublicKey.findProgramAddressSync(
       [Buffer.from('custody'), usdcMint.toBuffer()],
       tokenMessengerMinterProgramId
     )
-
-    const [tokenProgramEventAuthority] = PublicKey.findProgramAddressSync(
+    const [tmmEventAuthority] = PublicKey.findProgramAddressSync(
       [Buffer.from('__event_authority')],
       tokenMessengerMinterProgramId
     )
 
+    const userTokenAccount = new PublicKey(solanaApi.getAssociatedTokenAddress(chains.solana.address))
+
+    // fee_recipient lives at offset 109..141 of the TokenMessenger account:
+    // 8-byte discriminator + denylister/owner/pending_owner (3×32) + u32 + u8.
+    const tokenMessengerInfo = await connection.getAccountInfo(tokenMessenger)
+    if (!tokenMessengerInfo || tokenMessengerInfo.data.length < 141) {
+      throw new Error('Could not read CCTP TokenMessenger account')
+    }
+    const feeRecipient = new PublicKey(tokenMessengerInfo.data.subarray(109, 141))
+    const feeRecipientTokenAccount = new PublicKey(
+      solanaApi.getAssociatedTokenAddress(feeRecipient.toBase58())
+    )
+
     const SPL_TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 
-    const remainingAccounts = [
+    const keys = [
+      { pubkey: userPubkey, isSigner: true, isWritable: true }, // payer
+      { pubkey: userPubkey, isSigner: true, isWritable: false }, // caller
+      { pubkey: authorityPda, isSigner: false, isWritable: false },
+      { pubkey: messageTransmitterAccount, isSigner: false, isWritable: false },
+      { pubkey: usedNonce, isSigner: false, isWritable: true },
+      { pubkey: tokenMessengerMinterProgramId, isSigner: false, isWritable: false }, // receiver
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: mtEventAuthority, isSigner: false, isWritable: false },
+      { pubkey: messageTransmitterProgramId, isSigner: false, isWritable: false },
+      // remaining accounts (order required by Circle's handler)
       { pubkey: tokenMessenger, isSigner: false, isWritable: false },
       { pubkey: remoteTokenMessenger, isSigner: false, isWritable: false },
       { pubkey: tokenMinter, isSigner: false, isWritable: true },
       { pubkey: localToken, isSigner: false, isWritable: true },
       { pubkey: tokenPair, isSigner: false, isWritable: false },
+      { pubkey: feeRecipientTokenAccount, isSigner: false, isWritable: true },
       { pubkey: userTokenAccount, isSigner: false, isWritable: true },
       { pubkey: custodyTokenAccount, isSigner: false, isWritable: true },
       { pubkey: SPL_TOKEN_PROGRAM, isSigner: false, isWritable: false },
-      { pubkey: tokenProgramEventAuthority, isSigner: false, isWritable: false },
+      { pubkey: tmmEventAuthority, isSigner: false, isWritable: false },
       { pubkey: tokenMessengerMinterProgramId, isSigner: false, isWritable: false },
     ]
 
-    const receiveMessageIx = {
-      keys: remainingAccounts,
+    const receiveMessageIx = new TransactionInstruction({
+      keys,
       programId: messageTransmitterProgramId,
       data: instructionData,
-    }
+    })
 
     const tx = new Transaction()
-    tx.add(receiveMessageIx as any)
+    const userAtaInfo = await connection.getAccountInfo(userTokenAccount)
+    if (!userAtaInfo) {
+      tx.add(createAssociatedTokenAccountInstruction(userPubkey, userTokenAccount, userPubkey, usdcMint))
+    }
+    tx.add(receiveMessageIx)
     tx.feePayer = userPubkey
     tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
 
     const signed = await signSolanaTransaction(tx)
     const sig = await connection.sendRawTransaction(signed.serialize())
     await connection.confirmTransaction(sig, 'confirmed')
-  }
-
-  function bs58Encode(input: Uint8Array): string {
-    const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-    let big = BigInt(0)
-    for (const byte of input) {
-      big = big * BigInt(256) + BigInt(byte)
-    }
-    let result = ''
-    while (big > 0n) {
-      const mod = big % BigInt(58)
-      result = ALPHABET[Number(mod)] + result
-      big = big / BigInt(58)
-    }
-    for (const byte of input) {
-      if (byte !== 0) break
-      result = '1' + result
-    }
-    return result
   }
 
   const getBaseUsdcBalance = useCallback(async (address: string): Promise<number> => {
@@ -485,7 +583,7 @@ export default function ReceivePage() {
 
   const getStellarUsdcBalance = useCallback(async (address: string): Promise<number> => {
     try {
-      const res = await fetch(`${env.stellarRpcUrl}/accounts/${address}`)
+      const res = await fetch(`${env.stellarHorizonUrl}/accounts/${address}`)
       const data = await res.json()
       const usdcBal = (data.balances || []).find((b: any) => b.asset_code === 'USDC')
       return usdcBal ? parseFloat(usdcBal.balance) : 0
@@ -543,17 +641,15 @@ export default function ReceivePage() {
                 <tbody className="divide-y divide-gray-100">
                   {chainIds.map((chainId) => {
                     const chain = chains[chainId]
-                    const config = CHAIN_CONFIG[chainId]
                     return (
                       <tr key={chainId} className="hover:bg-gray-50 transition-colors">
                         <td className="px-4 py-4 sm:px-6">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
+                            <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
                               <img
                                 src={chain.logoUrl}
                                 alt={chain.label}
-                                className="w-full h-full rounded-full object-cover"
-                                onError={(e) => { e.currentTarget.style.display = 'none' }}
+                                className="w-full h-full object-contain p-1.5"
                               />
                             </div>
                             <div className="min-w-0">
@@ -625,12 +721,11 @@ export default function ReceivePage() {
               <div className="bg-white border border-gray-200 rounded-2xl p-6 animate-slide-in">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: CHAIN_CONFIG[showQrPanel].bgColor, borderColor: CHAIN_CONFIG[showQrPanel].borderColor }}>
+                    <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
                       <img
                         src={chains[showQrPanel].logoUrl}
                         alt={chains[showQrPanel].label}
-                        className="w-full h-full rounded-full object-cover"
-                        onError={(e) => { e.currentTarget.style.display = 'none' }}
+                        className="w-full h-full object-contain p-1.5"
                       />
                     </div>
                     <div>
@@ -687,7 +782,6 @@ export default function ReceivePage() {
                   <div className="grid grid-cols-2 gap-3">
                     {(['base', 'stellar'] as const).map((chainId) => {
                       const chain = chains[chainId]
-                      const config = CHAIN_CONFIG[chainId]
                       const status = watchStatus[chainId]
                       const isSelected = selectedBridgeChain === chainId
                       const isReady = chain.ready
@@ -710,12 +804,11 @@ export default function ReceivePage() {
                               : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                           }`}
                         >
-                          <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center overflow-hidden ring-1 ring-black/5" style={{ backgroundColor: config.bgColor, borderColor: config.borderColor }}>
+                          <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
                             <img
                               src={chain.logoUrl}
                               alt={chain.label}
-                              className="w-full h-full rounded-full object-cover"
-                              onError={(e) => { e.currentTarget.style.display = 'none' }}
+                              className="w-full h-full object-contain p-1.5"
                             />
                           </div>
                           <span className="text-sm font-medium text-black">{chain.label}</span>

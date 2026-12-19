@@ -86,7 +86,7 @@ async function rpcTransaction(signature: string): Promise<any> {
     try {
       const result = await rpcPost(url, 'getTransaction', [
         signature,
-        { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 100 },
+        { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 },
       ])
       if (result?.meta) return result
     } catch (e) {

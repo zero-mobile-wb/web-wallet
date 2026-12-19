@@ -1,11 +1,13 @@
 // Centralised env access (Vite exposes VITE_* vars via import.meta.env)
+const rawStellarRpc = import.meta.env.VITE_STELLAR_RPC_URL as string | undefined
+
 export const env = {
   privyAppId: import.meta.env.VITE_PRIVY_APP_ID as string,
   privyWebClient: import.meta.env.VITE_PRIVY_WEB_CLIENT as string,
   rpcFastUrl: (import.meta.env.VITE_RPCFAST_URL as string),
   zerospendUrl: import.meta.env.VITE_ZEROSPEND_URL as string,
 
-  // Circle CCTP
+  // Circle CCTP (Iris attestation + fee API — public, no API key needed)
   circleApiKey: (import.meta.env.VITE_CIRCLE_API_KEY as string),
   circleApiBase: (import.meta.env.VITE_CIRCLE_API_BASE as string) || 'https://iris-api.circle.com',
 
@@ -26,8 +28,11 @@ export const env = {
   // Circle MessageTransmitterV2 on Base (mainnet)
   baseMessageTransmitter: '0x81D40F21F12A8F0E3252Bccb954D722d4c464B64',
 
-  // Stellar Horizon RPC (mainnet)
-  stellarRpcUrl: import.meta.env.VITE_STELLAR_RPC_URL as string,
+  // Stellar Soroban RPC (contract calls) + Horizon (account balances)
+  stellarRpcUrl: rawStellarRpc && !rawStellarRpc.includes('horizon')
+    ? rawStellarRpc
+    : 'https://mainnet.sorobanrpc.com',
+  stellarHorizonUrl: 'https://horizon.stellar.org',
 
   // Stellar USDC SAC (mainnet) — the CCTP burn token on Stellar (7 decimals)
   stellarUsdcSac: 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75',

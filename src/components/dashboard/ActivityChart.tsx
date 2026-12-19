@@ -1,7 +1,13 @@
 import { useState } from 'react'
 
+export interface ActivityPoint {
+  date: string // YYYY-MM-DD (local)
+  web3: number
+  virtual: number
+}
+
 interface Props {
-  data: { value: number; label: string }[]
+  data: ActivityPoint[]
 }
 
 const MONTHS = [
@@ -11,24 +17,32 @@ const MONTHS = [
 
 export default function ActivityChart({ data }: Props) {
   const now = new Date()
-  const [monthIndex, setMonthIndex] = useState(now.getMonth())
+  const [view, setView] = useState({ year: now.getFullYear(), month: now.getMonth() })
   const [hovered, setHovered] = useState<number | null>(null)
 
-  const monthName = MONTHS[monthIndex]
-  const daysInMonth = new Date(now.getFullYear(), monthIndex + 1, 0).getDate()
+  const monthName = MONTHS[view.month]
+  const daysInMonth = new Date(view.year, view.month + 1, 0).getDate()
+  const byDate = new Map(data.map((d) => [d.date, d]))
 
   const points = Array.from({ length: daysInMonth }, (_, i) => {
     const day = i + 1
-    const match = data.find(d => d.label === `Day ${day}` || d.label === `T${day}`)
-    return { day, value: match ? match.value : 0 }
+    const key = `${view.year}-${String(view.month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    const match = byDate.get(key)
+    const web3 = match?.web3 || 0
+    const virtual = match?.virtual || 0
+    return { day, web3, virtual, total: web3 + virtual }
   })
 
-  const maxValue = Math.max(...points.map(p => p.value), 1)
-  const total = points.reduce((sum, p) => sum + p.value, 0)
-  const isCurrentMonth = monthIndex === now.getMonth() && now.getFullYear() === new Date().getFullYear()
+  const maxValue = Math.max(...points.map(p => p.total), 1)
+  const total = points.reduce((sum, p) => sum + p.total, 0)
+  const isCurrentMonth = view.year === now.getFullYear() && view.month === now.getMonth()
 
-  const prevMonth = () => setMonthIndex((m) => (m === 0 ? 11 : m - 1))
-  const nextMonth = () => setMonthIndex((m) => (m === 11 ? 0 : m + 1))
+  const prevMonth = () => setView(v =>
+    v.month === 0 ? { year: v.year - 1, month: 11 } : { year: v.year, month: v.month - 1 }
+  )
+  const nextMonth = () => setView(v =>
+    v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 }
+  )
 
   const ticks = [maxValue, Math.round(maxValue * 0.75), Math.round(maxValue * 0.5), Math.round(maxValue * 0.25), 0]
 
@@ -38,7 +52,7 @@ export default function ActivityChart({ data }: Props) {
         <div>
           <h3 className="text-sm font-semibold text-gray-700">Activity</h3>
           <p className="text-[10px] text-gray-400 mt-0.5">
-            {monthName} {now.getFullYear()}
+            {monthName} {view.year}
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -83,7 +97,7 @@ export default function ActivityChart({ data }: Props) {
           {/* bars */}
           <div className="absolute inset-0 flex items-end gap-[2px]">
             {points.map((p) => {
-              const height = p.value === 0 ? 2 : Math.max(6, (p.value / maxValue) * 100)
+              const height = p.total === 0 ? 2 : Math.max(6, (p.total / maxValue) * 100)
               const isToday = isCurrentMonth && p.day === now.getDate()
               return (
                 <div
@@ -92,17 +106,34 @@ export default function ActivityChart({ data }: Props) {
                   onMouseLeave={() => setHovered(null)}
                   className="relative flex-1 flex flex-col items-center justify-end h-full group"
                 >
-                  {hovered === p.day && p.value > 0 && (
+                  {hovered === p.day && p.total > 0 && (
                     <div className="absolute -top-7 px-1.5 py-0.5 rounded bg-black text-white text-[9px] whitespace-nowrap z-10 tabular-nums">
-                      {p.value.toLocaleString()}
+                      {p.total} · Web3 {p.web3} · Virtual {p.virtual}
                     </div>
                   )}
-                  <div
-                    className={`w-full rounded-t transition-all duration-300 ${
-                      isToday ? 'bg-green-700' : hovered === p.day ? 'bg-green-500' : 'bg-green-200 group-hover:bg-green-300'
-                    }`}
-                    style={{ height: `${height}%` }}
-                  />
+                  {p.total === 0 ? (
+                    <div className="w-full rounded-t bg-gray-100" style={{ height: '2%' }} />
+                  ) : (
+                    <div
+                      className={`w-full flex flex-col rounded-t overflow-hidden transition-all duration-300 ${
+                        isToday ? 'ring-1 ring-green-700' : ''
+                      }`}
+                      style={{ height: `${height}%` }}
+                    >
+                      {p.web3 > 0 && (
+                        <div
+                          className={`w-full ${hovered === p.day ? 'bg-green-700' : 'bg-green-800'}`}
+                          style={{ height: `${(p.web3 / p.total) * 100}%` }}
+                        />
+                      )}
+                      {p.virtual > 0 && (
+                        <div
+                          className={`w-full ${hovered === p.day ? 'bg-green-400' : 'bg-green-300'}`}
+                          style={{ height: `${(p.virtual / p.total) * 100}%` }}
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -120,8 +151,16 @@ export default function ActivityChart({ data }: Props) {
         </div>
       </div>
 
-      <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
-        <span className="text-[10px] text-gray-500 uppercase tracking-wider">Total Activity</span>
+      <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="text-[10px] text-gray-500 uppercase tracking-wider">Total Activity</span>
+          <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+            <span className="w-2 h-2 rounded-sm bg-green-800" /> Web3
+          </span>
+          <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+            <span className="w-2 h-2 rounded-sm bg-green-300" /> Virtual
+          </span>
+        </div>
         <span className="text-sm font-semibold text-black tabular-nums">{total.toLocaleString()}</span>
       </div>
     </div>
