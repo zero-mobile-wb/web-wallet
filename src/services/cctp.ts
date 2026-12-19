@@ -155,18 +155,17 @@ export function bs58Decode(input: string): Uint8Array {
   return out
 }
 
-// Fee calculation helper (from Circle Forwarding Service docs)
-// forwardFee: fixed fee in USDC subunits (6 decimals)
-// minimumFee: minimum fee in basis points (1/100 of 1%)
-export function calculateCctpFees(fees: any[], transferAmount: bigint) {
-  const feeData = fees[0]
-  const forwardFeeRaw = Number(feeData.forwardFee?.med ?? feeData.forwardFee ?? 0)
-  const forwardFee = BigInt(Math.round(forwardFeeRaw))
-  const minimumFeeBps = Number(feeData.minimumFee ?? 0)
-  const protocolFee = (transferAmount * BigInt(Math.round(minimumFeeBps * 100))) / BigInt(1_000_000)
-  const maxFee = forwardFee + protocolFee
-  const totalAmount = transferAmount + maxFee
-  return { transferAmount, forwardFee, protocolFee, maxFee, totalAmount }
+// Fee calculation helper (Circle CCTP v2 / Iris fee schedule)
+// fees: array of { finalityThreshold, minimumFee } where minimumFee is in bps
+export function calculateCctpFees(fees: any, transferAmount: bigint, minFinalityThreshold = 1000) {
+  const list = Array.isArray(fees) ? fees : []
+  const tier = list.find((f: any) => Number(f?.finalityThreshold) === minFinalityThreshold) || list[0] || {}
+  const bps = Number(tier.minimumFee ?? 0)
+  const bpsScaled = Number.isFinite(bps) && bps > 0 ? BigInt(Math.round(bps * 1e4)) : 0n
+  const protocolFee = bpsScaled > 0n
+    ? (transferAmount * bpsScaled + 99_999_999n) / 100_000_000n
+    : 0n
+  return { transferAmount, protocolFee, maxFee: protocolFee, totalAmount: transferAmount }
 }
 
 // TokenMessengerV2 depositForBurn ABI (EVM)

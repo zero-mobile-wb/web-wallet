@@ -349,10 +349,10 @@ export default function WalletPage() {
     setBusy(true); setMsg(null)
     try {
       setStatus(2, 'loading')
-      await zerospendApi.authorize2FA(token, 'pin', pin)
+      const { twoFactorToken: tf } = await zerospendApi.authorize2FA(token, 'pin', pin)
       setStatus(2, 'done')
       setStatus(3, 'loading')
-      await zerospendApi.vaWithdraw(token, {
+      await zerospendApi.vaWithdraw(token, tf, {
         amount: Number(ngnAmount), accountNumber, bankCode, beneficiaryName: accountName || 'Beneficiary',
       })
       setStatus(3, 'done')

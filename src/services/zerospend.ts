@@ -153,12 +153,13 @@ export const zerospendApi = {
       token
     ).then(r => r.transactions),
 
-  // POST /api/zerospend/auth/va-withdraw — send NGN out of the Bitnob VA
-  vaWithdraw: (token: string, body: { amount: number; bankCode: string; accountNumber: string; beneficiaryName: string; paymentReason?: string }) =>
+  // POST /api/zerospend/auth/va-withdraw — send NGN out of the Bitnob VA (requires auth + 2FA)
+  vaWithdraw: (token: string, twoFactorToken: string, body: { amount: number; bankCode: string; accountNumber: string; beneficiaryName: string; paymentReason?: string }) =>
     post<{ success: true; finalized: any }>(
       '/api/zerospend/auth/va-withdraw',
       body,
-      token
+      token,
+      { 'x-2fa-token': twoFactorToken }
     ),
 
   // GET /api/zerospend/cards — current user's cards

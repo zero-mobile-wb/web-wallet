@@ -173,6 +173,13 @@ export default function ReceivePage() {
   }, [])
 
   const startWatching = useCallback((chainId: 'base' | 'stellar') => {
+    if (pollIntervals.current[chainId]) {
+      clearInterval(pollIntervals.current[chainId])
+      delete pollIntervals.current[chainId]
+    }
+    setBridgeStatus('idle')
+    setBridgeError(null)
+    setBridgeTx('')
     setShowQrPanel(chainId)
     setWatchStatus((prev) => ({ ...prev, [chainId]: 'watching' }))
     pollIntervals.current[chainId] = setInterval(async () => {
@@ -188,6 +195,7 @@ export default function ReceivePage() {
           setBridgeAmount(balance)
           setSelectedBridgeChain(chainId)
           clearInterval(pollIntervals.current[chainId])
+          delete pollIntervals.current[chainId]
         }
       } catch (e) {
         console.error(`[Receive] Watch error on ${chainId}:`, e)
@@ -218,6 +226,7 @@ export default function ReceivePage() {
         await bridgeStellarUSDC(bridgeAmount)
       }
       setBridgeStatus('arrived')
+      setWatchStatus((prev) => ({ ...prev, [selectedBridgeChain]: 'idle' }))
     } catch (e: any) {
       setBridgeStatus('error')
       setBridgeError(e.message || 'Bridge failed. Please try again.')
@@ -855,7 +864,8 @@ export default function ReceivePage() {
                     !chains[selectedBridgeChain].ready || 
                     watchStatus[selectedBridgeChain] !== 'deposit-detected' ||
                     bridgeStatus === 'bridging' ||
-                    bridgeStatus === 'attesting'
+                    bridgeStatus === 'attesting' ||
+                    bridgeStatus === 'arrived'
                   }
                   onClick={initiateBridge}
                   className={`w-full py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all duration-200 ${
@@ -863,7 +873,7 @@ export default function ReceivePage() {
                       ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
                       : watchStatus[selectedBridgeChain] !== 'deposit-detected'
                       ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-                      : bridgeStatus === 'bridging' || bridgeStatus === 'attesting'
+                      : bridgeStatus === 'bridging' || bridgeStatus === 'attesting' || bridgeStatus === 'arrived'
                       ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
                       : 'bg-black text-white hover:bg-gray-900 border border-gray-200 shadow-sm'
                   }`}
