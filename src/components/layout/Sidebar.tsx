@@ -110,7 +110,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
 
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-50 bg-white border-r border-gray-200 flex flex-col w-72 transition-all duration-300 ease-in-out ${
+      className={`app-sidebar fixed inset-y-0 left-0 z-50 bg-white border-r border-gray-200 flex flex-col w-72 transition-all duration-300 ease-in-out print:hidden ${
         collapsed ? 'md:w-20' : 'md:w-72'
       } ${mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
     >

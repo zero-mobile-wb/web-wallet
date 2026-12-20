@@ -19,7 +19,7 @@ import {
 } from '../lib/transactionRows'
 import safeImg from '../assets/safe.png'
 import ActivityChart from '../components/dashboard/ActivityChart'
-import DashboardSkeleton from '../components/dashboard/DashboardSkeleton'
+import SquareMorphLoader from '../components/SquareMorphLoader'
 
 type TokenBalance = {
   symbol: string
@@ -55,81 +55,99 @@ export default function Dashboard() {
     const load = async () => {
       try {
         setLoading(true)
-        if (token && isAuthenticated) {
+        const hasSession = Boolean(token && isAuthenticated)
+
+        // Only query Solana RPC with a real Solana address — a stale EVM
+        // address saved earlier would silently return zero everything.
+        const walletAddress = isSolanaAddress(privyUser?.walletAddress)
+          ? privyUser!.walletAddress
+          : isSolanaAddress(account?.walletAddress)
+            ? account!.walletAddress
+            : undefined
+
+        // Everything below is independent, so kick it all off at once:
+        // profile → VA balance/txs (chained), Solana balances/activity,
+        // server ledger transactions, and CoinGecko prices.
+        const accountPromise = (async () => {
+          if (!hasSession) return { profile: null as any, vaBalance: null as { available?: number } | null, vaTxs: [] as any[] }
           let profile: any = null
           try {
-            profile = await fetchProfile(token)
+            profile = await fetchProfile(token!)
           } catch { /* profile fetch failed */ }
-          if (mounted && profile) {
-            // Prefer this VA's balance (sum of its completed transactions) when
-            // a Bitnob VA exists. Bitnob has no per-VA balance, so the server
-            // derives it; fall back to the user's credited balanceNGN.
-            if (profile.bitnobVirtualAccount?.account_number) {
-              if (mounted) setVaAccountNumber(profile.bitnobVirtualAccount.account_number)
-              try {
-                const vaBal = await zerospendApi.vaBalance(token)
-                if (mounted) setNgnBalance(vaBal.available || 0)
-              } catch {
-                if (mounted) setNgnBalance(0)
-              }
-            } else {
-              setNgnBalance(0)
-            }
-          }
-
-          // Only query Solana RPC with a real Solana address — a stale EVM
-          // address saved earlier would silently return zero everything.
-          const walletAddress = isSolanaAddress(privyUser?.walletAddress)
-            ? privyUser!.walletAddress
-            : isSolanaAddress(account?.walletAddress)
-              ? account!.walletAddress
-              : undefined
-          if (walletAddress) {
-            // Balances and activity in parallel — a slow token-account call
-            // must not block the activity list (and vice versa).
-            const [balances, activity] = await Promise.all([
-              solanaApi.getTokenBalances(walletAddress),
-              solanaApi.getRecentActivity(walletAddress, 100),
-            ])
-            const tokenList: TokenBalance[] = []
-            for (const b of balances) {
-              const logo = solanaApi.getTokenLogo(b.mint)
-              tokenList.push({
-                symbol: b.symbol,
-                name: logo?.name || b.symbol,
-                logoURI: logo?.logoURI || '',
-                amount: b.amount,
-              })
-            }
-            if (mounted) {
-              setTokenBalances(tokenList)
-              setWeb3Txs(activity.map((a: ActivityItem) => onchainToUnified(a)))
-            }
-          }
-
-          // Virtual Account tab: server ledger (onramp/offramp/send/va/card)
-          // merged with live Bitnob VA transactions, deduped by reference —
-          // rendered with the same table + statuses as /transactions.
-          const [serverTxs, vaTxs] = await Promise.all([
-            zerospendApi.transactions(token, 200).catch(() => [] as any[]),
-            profile?.bitnobVirtualAccount?.account_number
-              ? zerospendApi.vaTransactions(token, 100).catch(() => [] as any[])
-              : Promise.resolve([] as any[]),
+          const hasVA = Boolean(profile?.bitnobVirtualAccount?.account_number)
+          const [vaBalance, vaTxs] = await Promise.all([
+            hasVA ? zerospendApi.vaBalance(token!).catch(() => null) : Promise.resolve(null),
+            hasVA ? zerospendApi.vaTransactions(token!, 100).catch(() => [] as any[]) : Promise.resolve([] as any[]),
           ])
-          if (mounted) {
-            setVirtualTxs(
-              mergeUnified(
-                (serverTxs as any[]).map(serverTxToUnified),
-                (vaTxs as any[]).map(vaTxToUnified),
-              )
-            )
+          return { profile, vaBalance, vaTxs }
+        })()
+
+        // Balances and activity in parallel — a slow token-account call
+        // must not block the activity list (and vice versa).
+        const solanaPromise = hasSession && walletAddress
+          ? Promise.all([
+              solanaApi.getTokenBalances(walletAddress).catch(() => []),
+              solanaApi.getRecentActivity(walletAddress, 50).catch(() => [] as ActivityItem[]),
+            ])
+          : Promise.resolve(null)
+
+        // Virtual Account tab: server ledger (onramp/offramp/send/va/card)
+        // merged with live Bitnob VA transactions, deduped by reference —
+        // rendered with the same table + statuses as /transactions.
+        const serverTxsPromise = hasSession
+          ? zerospendApi.transactions(token!, 200).catch(() => [] as any[])
+          : Promise.resolve([] as any[])
+
+        const [accountData, solanaData, serverTxs, p] = await Promise.all([
+          accountPromise,
+          solanaPromise,
+          serverTxsPromise,
+          coingeckoApi.getPrices(),
+        ])
+
+        if (!mounted) return
+
+        const { profile, vaBalance, vaTxs } = accountData
+        if (profile) {
+          // Prefer this VA's balance (sum of its completed transactions) when
+          // a Bitnob VA exists. Bitnob has no per-VA balance, so the server
+          // derives it; fall back to the user's credited balanceNGN.
+          if (profile.bitnobVirtualAccount?.account_number) {
+            setVaAccountNumber(profile.bitnobVirtualAccount.account_number)
+            setNgnBalance(vaBalance?.available || 0)
+          } else {
+            setNgnBalance(0)
           }
         }
 
-        const p = await coingeckoApi.getPrices()
-        if (mounted) setPrices(p)
+        if (solanaData) {
+          const [balances, activity] = solanaData
+          const tokenList: TokenBalance[] = []
+          for (const b of balances) {
+            const logo = solanaApi.getTokenLogo(b.mint)
+            tokenList.push({
+              symbol: b.symbol,
+              name: logo?.name || b.symbol,
+              logoURI: logo?.logoURI || '',
+              amount: b.amount,
+            })
+          }
+          setTokenBalances(tokenList)
+          setWeb3Txs(activity.map((a: ActivityItem) => onchainToUnified(a)))
+        }
+
+        if (hasSession) {
+          setVirtualTxs(
+            mergeUnified(
+              (serverTxs as any[]).map(serverTxToUnified),
+              (vaTxs as any[]).map(vaTxToUnified),
+            )
+          )
+        }
+
+        setPrices(p)
       } catch (e: any) {
-        setError(e?.message || 'Failed to load wallet data')
+        if (mounted) setError(e?.message || 'Failed to load wallet data')
       } finally {
         if (mounted) setLoading(false)
       }
@@ -139,7 +157,11 @@ export default function Dashboard() {
   }, [token, isAuthenticated, fetchProfile, privyUser?.walletAddress, account?.walletAddress])
 
   if (loading) {
-    return <DashboardSkeleton />
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center">
+        <SquareMorphLoader label="Loading your wallet…" />
+      </div>
+    )
   }
 
   if (error) {

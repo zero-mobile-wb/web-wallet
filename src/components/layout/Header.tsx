@@ -4,6 +4,7 @@ import { usePrivy } from '@privy-io/react-auth'
 import { mapPrivyUser } from '../../lib/privy.tsx'
 import { useAuth } from '../../contexts/AuthContext'
 import { merchantApi } from '../../features/merchant/services/merchantApi'
+import SquareMorphLoader from '../SquareMorphLoader'
 
 export default function Header() {
   const { account, refetchProfile } = useAuth()
@@ -11,6 +12,7 @@ export default function Header() {
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const navigate = useNavigate()
   const [isToggling, setIsToggling] = useState(false)
+  const [toggleLabel, setToggleLabel] = useState('')
 
   const isMerchantActive = account?.isMerchant && account?.merchantProfile?.isActive
   const hasMerchantProfile = account?.merchantProfile != null
@@ -28,8 +30,10 @@ export default function Header() {
     }
 
     setIsToggling(true)
+    const goingToMerchant = !isMerchantActive
+    setToggleLabel(goingToMerchant ? 'Switching to merchant mode…' : 'Switching to personal mode…')
     try {
-      const newState = !isMerchantActive
+      const newState = goingToMerchant
       await merchantApi.toggleMerchant(account.token, newState)
       await refetchProfile()
       if (newState) {
@@ -46,7 +50,12 @@ export default function Header() {
   }, [account, isMerchantActive, hasMerchantProfile, isToggling, refetchProfile, navigate])
 
   return (
-    <header className="border-b border-gray-200 bg-white">
+    <header className="app-header border-b border-gray-200 bg-white print:hidden">
+      {isToggling && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/85 backdrop-blur-sm">
+          <SquareMorphLoader label={toggleLabel} />
+        </div>
+      )}
       <div className="px-6 py-4 flex items-center justify-between">
         {/* Fixed title - always "Zero Wallet" */}
         <div className="flex items-center gap-4 flex-shrink-0">

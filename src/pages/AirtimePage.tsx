@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
 import { Connection, PublicKey, Transaction } from '@solana/web3.js'
 import {
@@ -10,11 +10,12 @@ import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { env } from '../lib/env'
-import { CheckCircle2, Copy, AlertCircle, Info, ShieldCheck, Clock } from 'lucide-react'
+import { CheckCircle2, AlertCircle, Info, ShieldCheck, Clock, X } from 'lucide-react'
 import mtnLogo from '../assets/networks/mtn.svg'
 import airtelLogo from '../assets/networks/airtel.svg'
 import gloLogo from '../assets/networks/glo.svg'
 import nineMobileLogo from '../assets/networks/9mobile.svg'
+import usdcLogo from '../assets/tokens/usdc.svg'
 
 const RPC = env.rpcFastUrl
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
@@ -92,8 +93,6 @@ export default function AirtimePage() {
   const [statusText, setStatusText] = useState<string>('')
   const [orderSummary, setOrderSummary] = useState<OrderSummary | null>(null)
 
-  const copyTimeout = useRef<NodeJS.Timeout | null>(null)
-
   const quoteUsdc = useCallback(() => {
     const n = Number(amountNgn)
     if (!n || n <= 0) { setUsdcAmount(null); setFeeUsdc(null); setTotalUsdc(null); return }
@@ -106,6 +105,14 @@ export default function AirtimePage() {
   }, [amountNgn])
 
   useEffect(() => { quoteUsdc() }, [amountNgn, quoteUsdc])
+
+  // Lock background scroll while the payment modal is open.
+  useEffect(() => {
+    if (step !== 'pay') return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = previous }
+  }, [step])
 
   // Load data bundles for the selected network (Data mode).
   useEffect(() => {
@@ -330,14 +337,6 @@ export default function AirtimePage() {
     setMsg(null)
   }
 
-  const copyAddress = () => {
-    if (!depositAddress) return
-    navigator.clipboard.writeText(depositAddress)
-    setMsg({ ok: true, text: 'Deposit address copied' })
-    if (copyTimeout.current) clearTimeout(copyTimeout.current)
-    copyTimeout.current = setTimeout(() => setMsg(null), 2000)
-  }
-
   const isValidPhone = /^(\+234|0)[789][01]\d{8}$/.test(phone)
   const minAmount = NETWORKS.find(n => n.value === network)?.min || '₦5'
   const orderActive = step === 'pay' || step === 'verify'
@@ -545,7 +544,7 @@ export default function AirtimePage() {
             {busy && step === 'idle'
               ? 'Creating order…'
               : step === 'pay'
-                ? 'Complete payment below'
+                ? 'Complete payment'
                 : step === 'verify'
                   ? 'Verifying below…'
                   : mode === 'data' ? 'Buy Data' : 'Buy Airtime'}
@@ -559,7 +558,7 @@ export default function AirtimePage() {
           )}
         </section>
 
-        {msg && (
+        {msg && step !== 'pay' && (
           <div className={`mt-4 px-3.5 py-2.5 rounded-lg text-sm font-medium flex items-center gap-2 border ${
             msg.ok
               ? 'bg-green-50 text-green-700 border-green-200'
@@ -568,75 +567,6 @@ export default function AirtimePage() {
             {msg.ok ? <CheckCircle2 size={16} className="shrink-0" /> : <AlertCircle size={16} className="shrink-0" />}
             {msg.text}
           </div>
-        )}
-
-        {/* Active order card — shown under the form */}
-        {step === 'pay' && (
-          <section className="mt-4 bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-3 mb-1">
-              <h2 className="text-sm font-semibold text-black">Complete payment</h2>
-              {reference && <span className="text-[11px] font-mono text-gray-400">{reference}</span>}
-            </div>
-            {orderSummary && (
-              <p className="text-xs text-gray-500 mb-4">
-                {orderSummary.type === 'data'
-                  ? `${orderSummary.network} · ${formatBundle(orderSummary.bundle || '')} · ${orderSummary.phone}`
-                  : `₦${orderSummary.ngnAmount.toLocaleString()} ${orderSummary.network} · ${orderSummary.phone}`}
-              </p>
-            )}
-
-            <div className="flex items-start gap-3 rounded-lg bg-amber-50 border border-amber-200 p-3.5 mb-5">
-              <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-              <p className="text-xs text-amber-800 leading-relaxed">
-                Send the exact USDC amounts from your Solana wallet. Delivery happens automatically once the payment confirms.
-              </p>
-            </div>
-
-            <div className="mb-4">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-medium text-gray-500">Deposit address</span>
-                <button
-                  type="button"
-                  onClick={copyAddress}
-                  className="text-xs font-medium text-green-700 hover:text-green-800 inline-flex items-center gap-1"
-                >
-                  <Copy size={12} /> Copy
-                </button>
-              </div>
-              <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-xs text-gray-700 truncate">
-                {depositAddress}
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2 mb-5">
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-gray-600">
-                  {orderSummary?.type === 'data' ? 'Data bundle (to Bitrefill)' : 'Airtime (to Bitrefill)'}
-                </span>
-                <span className="font-medium text-black">{payableAmount.toFixed(4)} USDC</span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-gray-600">ZeroSpend fee (to treasury)</span>
-                <span className="font-medium text-gray-600">{feeAmount.toFixed(4)} USDC</span>
-              </div>
-              <div className="flex justify-between items-center border-t border-gray-200 pt-2 text-sm">
-                <span className="font-semibold text-black">Total</span>
-                <span className="font-semibold text-green-700">{(payableAmount + feeAmount).toFixed(4)} USDC</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={payFromWallet}
-              disabled={busy || !depositAddress || !treasuryAddress}
-              className={primaryBtnCls}
-            >
-              {busy ? 'Sending USDC…' : 'Pay from Wallet'}
-            </button>
-            <button type="button" onClick={reset} disabled={busy} className={`${secondaryBtnCls} mt-2`}>
-              Cancel order
-            </button>
-          </section>
         )}
 
         {step === 'verify' && (
@@ -649,7 +579,16 @@ export default function AirtimePage() {
                 <h2 className="text-sm font-semibold text-black">
                   {orderSummary?.type === 'data' ? 'Verifying data delivery…' : 'Verifying delivery…'}
                 </h2>
-                <p className="text-sm text-gray-500 mt-1">We're confirming your USDC payment and delivery.</p>
+                <p className="text-sm text-gray-500 mt-1">
+                  We're confirming your{' '}
+                  <img
+                    src={usdcLogo}
+                    alt="USDC"
+                    title="USDC"
+                    className="inline-block h-4 w-4 align-[-3px] mx-0.5"
+                  />{' '}
+                  payment and delivery.
+                </p>
                 <div className="mt-3 inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                   {statusText || 'checking…'}
@@ -700,6 +639,98 @@ export default function AirtimePage() {
           </section>
         )}
       </div>
+
+      {step === 'pay' && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pay-modal-title"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+              <h2 id="pay-modal-title" className="text-base font-semibold text-black">
+                Complete payment
+              </h2>
+              <button
+                type="button"
+                onClick={reset}
+                disabled={busy}
+                aria-label="Cancel payment"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6">
+              {orderSummary && (
+                <p className="text-sm text-gray-600">
+                  {orderSummary.type === 'data'
+                    ? `${orderSummary.network} · ${formatBundle(orderSummary.bundle || '')} · ${orderSummary.phone}`
+                    : `₦${orderSummary.ngnAmount.toLocaleString()} ${orderSummary.network} · ${orderSummary.phone}`}
+                </p>
+              )}
+
+              <div className="mt-4 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">
+                    {orderSummary?.type === 'data' ? 'Data bundle' : 'Airtime'}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-black tabular-nums">
+                    {payableAmount.toFixed(4)}
+                    <img src={usdcLogo} alt="USDC" title="USDC" className="h-4 w-4 shrink-0" />
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-gray-600">ZeroSpend fee</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-gray-600 tabular-nums">
+                    {feeAmount.toFixed(4)}
+                    <img src={usdcLogo} alt="USDC" title="USDC" className="h-4 w-4 shrink-0" />
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-t border-gray-200 pt-2 text-sm">
+                  <span className="font-semibold text-black">Total to pay</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-green-700 tabular-nums">
+                    {(payableAmount + feeAmount).toFixed(4)}
+                    <img src={usdcLogo} alt="USDC" title="USDC" className="h-4 w-4 shrink-0" />
+                  </span>
+                </div>
+              </div>
+
+              {msg && !msg.ok && (
+                <div className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-600">
+                  <AlertCircle size={16} className="shrink-0" />
+                  {msg.text}
+                </div>
+              )}
+
+              <p className="mt-4 flex items-start gap-2 text-xs leading-relaxed text-gray-500">
+                <ShieldCheck size={15} className="mt-0.5 shrink-0 text-green-700" />
+                Payment is sent automatically from your connected Solana wallet.
+              </p>
+
+              <button
+                type="button"
+                onClick={payFromWallet}
+                disabled={busy || !depositAddress || !treasuryAddress}
+                className={`${primaryBtnCls} mt-5`}
+              >
+                {busy ? (
+                  <span className="inline-flex items-center justify-center gap-1.5">
+                    Sending
+                    <img src={usdcLogo} alt="USDC" title="USDC" className="h-4 w-4 shrink-0" />
+                    …
+                  </span>
+                ) : 'Pay from Wallet'}
+              </button>
+              <button type="button" onClick={reset} disabled={busy} className={`${secondaryBtnCls} mt-2`}>
+                Cancel order
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

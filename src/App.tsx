@@ -10,6 +10,7 @@ import WalletPage from './pages/WalletPage'
 import AirtimePage from './pages/AirtimePage'
 import ReceivePage from './pages/ReceivePage'
 import TransactionsPage from './pages/TransactionsPage'
+import TransactionDetailPage from './pages/TransactionDetailPage'
 import MerchantsPage from './pages/MerchantsPage'
 import SettingsPage from './pages/SettingsPage'
 import PayoutPage from './features/payout/PayoutPage'
@@ -26,12 +27,13 @@ import Sidebar from './components/layout/Sidebar'
 import NotificationSidebar from './components/layout/NotificationSidebar'
 import SetupModal from './components/auth/ZerospendSetupModal'
 import Header from './components/layout/Header'
+import SquareMorphLoader from './components/SquareMorphLoader'
 import './App.css'
 
 function FullScreenLoader() {
   return (
     <div className="min-h-screen bg-white flex items-center justify-center">
-      <div className="w-8 h-8 rounded-full border-4 border-gray-200 border-t-black animate-spin" />
+      <SquareMorphLoader label="Loading Zero Wallet…" />
     </div>
   )
 }
@@ -74,7 +76,7 @@ function DashboardLayout() {
       )}
 
       {/* Mobile top bar */}
-      <div className="md:hidden fixed top-0 inset-x-0 z-40 h-14 bg-white border-b border-gray-200 flex items-center px-3">
+      <div className="app-mobile-bar md:hidden fixed top-0 inset-x-0 z-40 h-14 bg-white border-b border-gray-200 flex items-center px-3 print:hidden">
         <button
           onClick={() => setMobileOpen(true)}
           aria-label="Open menu"
@@ -95,7 +97,7 @@ function DashboardLayout() {
       </div>
 
       <div
-        className={`transition-all duration-300 ease-in-out min-h-screen pt-14 md:pt-0 ${
+        className={`app-shell transition-all duration-300 ease-in-out min-h-screen pt-14 md:pt-0 print:ml-0 print:pt-0 ${
           collapsed ? 'md:ml-20' : 'md:ml-72'
         }`}
       >
@@ -140,6 +142,7 @@ export default function App() {
               <Route path="/airtime" element={<AirtimePage />} />
               <Route path="/receive" element={<ReceivePage />} />
               <Route path="/transactions" element={<TransactionsPage />} />
+              <Route path="/transactions/:reference" element={<TransactionDetailPage />} />
               <Route path="/merchants" element={<MerchantsPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/payout" element={<PayoutPage />} />

@@ -120,30 +120,39 @@ export default function TransactionsPage() {
         ))}
       </div>
 
-      {/* Empty state */}
+      {/* Loading / Empty state */}
       {loading ? (
         <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden" aria-busy="true" aria-label="Loading transactions">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left">
+            <table className="w-full min-w-[680px] text-left">
               <thead>
-                <tr className="bg-gray-50 border-b border-gray-100">
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Reference</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Type</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Direction</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Amount</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Status</th>
-                  <th className="px-6 py-3 text-xs font-semibold text-gray-400 uppercase whitespace-nowrap">Date</th>
+                <tr className="bg-gray-50/80 border-b border-gray-100">
+                  <th className="px-5 py-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap">Transaction</th>
+                  <th className="px-5 py-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap">Amount</th>
+                  <th className="px-5 py-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap">Status</th>
+                  <th className="px-5 py-3 text-[11px] font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap">Date</th>
+                  <th className="px-5 py-3 text-right text-[11px] font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap"><span className="sr-only">Action</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td className="px-6 py-4"><div className="h-4 w-40 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-5 w-24 bg-gray-100 rounded-full" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-14 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded-full" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-32 bg-gray-100 rounded" /></td>
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 rounded-full bg-gray-100" />
+                        <div>
+                          <div className="h-4 w-32 bg-gray-100 rounded mb-2" />
+                          <div className="h-3 w-40 bg-gray-100 rounded" />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-4"><div className="h-4 w-20 bg-gray-100 rounded" /></td>
+                    <td className="px-5 py-4"><div className="h-6 w-24 bg-gray-100 rounded-full" /></td>
+                    <td className="px-5 py-4">
+                      <div className="h-4 w-24 bg-gray-100 rounded mb-2" />
+                      <div className="h-3 w-16 bg-gray-100 rounded" />
+                    </td>
+                    <td className="px-5 py-4"><div className="ml-auto h-8 w-16 bg-gray-100 rounded-lg" /></td>
                   </tr>
                 ))}
               </tbody>

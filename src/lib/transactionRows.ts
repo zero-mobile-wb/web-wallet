@@ -11,6 +11,13 @@ export interface UnifiedTx {
   fiatText?: string // secondary line, e.g. "→ ₦1,486.98"
   status: string // effective status key (successful, completed, pending, awaiting_deposit, ...)
   date: string
+  source?: 'server' | 'va' | 'onchain'
+  asset?: string | null
+  currency?: string | null
+  amountValue?: number | null
+  details?: Record<string, any>
+  signature?: string
+  raw?: any
 }
 
 const CRYPTO_ASSETS = ['USDC', 'USDT', 'SOL']
@@ -41,6 +48,13 @@ export function statusPillClass(status?: string) {
     return 'bg-red-50 text-red-700 border-red-100'
   }
   return 'bg-gray-50 text-gray-700 border-gray-100'
+}
+
+export function statusDotClass(status?: string) {
+  const s = String(status || '').toLowerCase()
+  if (['successful', 'completed', 'sent', 'success', 'settled'].includes(s)) return 'bg-green-500'
+  if (['failed', 'error', 'expired'].includes(s)) return 'bg-red-500'
+  return 'bg-amber-400'
 }
 
 export function kindPillClass(kind: string) {
@@ -110,6 +124,12 @@ export function serverTxToUnified(t: any): UnifiedTx {
     fiatText,
     status: t.effectiveStatus || t.status || 'pending',
     date: t.createdAt || '',
+    source: 'server',
+    asset: t.asset ?? null,
+    currency: t.currency ?? null,
+    amountValue: t.amount ?? null,
+    details: t.details || {},
+    raw: t,
   }
 }
 
@@ -126,6 +146,15 @@ export function vaTxToUnified(t: any): UnifiedTx {
     amountText: fmtNgn(t.amount),
     status: String(t.status || 'successful').toLowerCase(),
     date: t.createdAt || '',
+    source: 'va',
+    currency: t.currency || 'NGN',
+    amountValue: t.amount ?? null,
+    details: {
+      providerTransactionId: t.providerTransactionId || null,
+      ledgerTransactionId: t.ledgerTransactionId || null,
+      type: t.type || null,
+    },
+    raw: t,
   }
 }
 
@@ -139,6 +168,9 @@ export function onchainToUnified(a: any): UnifiedTx {
     amountText: String(a.amount ?? ''),
     status: 'completed',
     date: a.date || '',
+    source: 'onchain',
+    signature: a.signature,
+    raw: a,
   }
 }
 

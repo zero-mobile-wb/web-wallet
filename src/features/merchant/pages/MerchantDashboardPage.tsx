@@ -1,19 +1,18 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   FileText,
   CreditCard,
   ChevronRight,
   TrendingUp,
-  DollarSign,
-  Wallet,
+  TrendingDown,
   Clock,
   RefreshCw,
   CheckCircle,
   XCircle,
   AlertCircle,
-  Loader2,
 } from 'lucide-react'
+import SquareMorphLoader from '../../../components/SquareMorphLoader'
 import { useAuth } from '../../../contexts/AuthContext'
 import { merchantApi } from '../services/merchantApi'
 import { zerospendApi } from '../../../services/zerospend'
@@ -68,35 +67,218 @@ function getTypeBadge(isInvoice: boolean) {
   )
 }
 
-// Simple line chart component using SVG. Coordinates are in a 0–100
-// viewBox space (numbers only — SVG paths don't accept percentages).
-function LineChart({ data, color }: { data: number[]; color: string }) {
-  if (!data.length) return null
-  const max = Math.max(...data)
-  const min = Math.min(...data)
-  const range = max - min || 1
-  const stepX = 100 / (data.length - 1 || 1)
+// ---------------------------------------------------------------------------
+// Sales chart
+// ---------------------------------------------------------------------------
 
-  const pts = data.map((val, i) => {
-    const x = Math.round(i * stepX * 100) / 100
-    const y = Math.round((100 - ((val - min) / range) * 80) * 100) / 100
-    return [x, y] as const
-  })
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ')
-  const area = `${line} L100 100 L0 100 Z`
+const CHART_W = 760
+const CHART_H = 260
+const PAD = { top: 18, right: 18, bottom: 30, left: 66 }
+const GREEN = '#166534'
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// Round up to 1/2/2.5/5/10 x 10^n so the y-axis lands on readable tick values.
+function niceCeil(value: number): number {
+  if (!(value > 0)) return 1
+  const exp = Math.floor(Math.log10(value))
+  const base = 10 ** exp
+  const frac = value / base
+  const nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10
+  return nice * base
+}
+
+function compactNaira(value: number): string {
+  if (value >= 1_000_000) return `₦${(value / 1_000_000).toFixed(value % 1_000_000 ? 1 : 0)}M`
+  if (value >= 1_000) return `₦${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k`
+  return `₦${Math.round(value)}`
+}
+
+// 'YYYY-MM-DD' parsed with new Date() is UTC midnight, which shifts a day back
+// in negative-offset timezones, so read the parts straight out of the string.
+function formatChartDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  if (!m) return iso
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}`
+}
+
+// Fritsch–Carlson monotone cubic interpolation: smooth, but never overshoots
+// the data, so the curve can't dip below zero on flat sales days.
+function monotonePath(pts: ReadonlyArray<readonly [number, number]>): string {
+  const n = pts.length
+  if (n === 0) return ''
+  const r = (v: number) => Math.round(v * 100) / 100
+  if (n === 1) return `M${r(pts[0][0])} ${r(pts[0][1])}`
+  if (n === 2) return `M${r(pts[0][0])} ${r(pts[0][1])} L${r(pts[1][0])} ${r(pts[1][1])}`
+
+  const h: number[] = []
+  const slope: number[] = []
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0]
+    h.push(dx)
+    slope.push(dx === 0 ? 0 : (pts[i + 1][1] - pts[i][1]) / dx)
+  }
+
+  const m: number[] = new Array(n)
+  m[0] = slope[0]
+  m[n - 1] = slope[n - 2]
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (slope[i] === 0) {
+      m[i] = 0
+      m[i + 1] = 0
+      continue
+    }
+    const a = m[i] / slope[i]
+    const b = m[i + 1] / slope[i]
+    const mag = a * a + b * b
+    if (mag > 9) {
+      const t = 3 / Math.sqrt(mag)
+      m[i] = t * a * slope[i]
+      m[i + 1] = t * b * slope[i]
+    }
+  }
+
+  let d = `M${r(pts[0][0])} ${r(pts[0][1])}`
+  for (let i = 0; i < n - 1; i++) {
+    const third = h[i] / 3
+    d += ` C${r(pts[i][0] + third)} ${r(pts[i][1] + m[i] * third)},` +
+      ` ${r(pts[i + 1][0] - third)} ${r(pts[i + 1][1] - m[i + 1] * third)},` +
+      ` ${r(pts[i + 1][0])} ${r(pts[i + 1][1])}`
+  }
+  return d
+}
+
+function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
+  const [hover, setHover] = useState<number | null>(null)
+
+  const plotW = CHART_W - PAD.left - PAD.right
+  const plotH = CHART_H - PAD.top - PAD.bottom
+  const baseline = PAD.top + plotH
+
+  const maxVal = useMemo(() => niceCeil(Math.max(...data.map((d) => d.naira), 0)), [data])
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * maxVal)
+
+  const stepX = data.length > 1 ? plotW / (data.length - 1) : 0
+  const xAt = (i: number) => (data.length > 1 ? PAD.left + i * stepX : PAD.left + plotW / 2)
+  const yAt = (v: number) => baseline - (v / maxVal) * plotH
+
+  const pts = data.map((d, i) => [xAt(i), yAt(d.naira)] as const)
+  const line = monotonePath(pts)
+  const area =
+    data.length > 1
+      ? `${line} L${Math.round(xAt(data.length - 1) * 100) / 100} ${baseline} L${Math.round(xAt(0) * 100) / 100} ${baseline} Z`
+      : ''
+
+  // Evenly spaced date labels, thinned out so they never collide.
+  const labelEvery = Math.max(1, Math.ceil(data.length / 6))
+  const labelIndices = data.map((_, i) => i).filter((i) => i % labelEvery === 0)
+  if (data.length > 1 && !labelIndices.includes(data.length - 1)) labelIndices.push(data.length - 1)
+
+  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (data.length === 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const vx = ((e.clientX - rect.left) / rect.width) * CHART_W
+    const i = stepX > 0 ? Math.round((vx - PAD.left) / stepX) : 0
+    setHover(Math.max(0, Math.min(data.length - 1, i)))
+  }
+
+  const hovered = hover !== null ? data[hover] : undefined
 
   return (
-    <div className="w-full h-full relative">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full">
+    <div className="relative w-full">
+      <svg
+        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+        className="w-full h-auto block touch-none"
+        role="img"
+        aria-label="Daily sales for the last 30 days"
+        onPointerMove={onMove}
+        onPointerLeave={() => setHover(null)}
+      >
         <defs>
-          <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.25" />
-            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          <linearGradient id="salesArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GREEN} stopOpacity="0.08" />
+            <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={area} fill="url(#chartGradient)" />
-        <path d={line} stroke={color} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+
+        {/* Horizontal gridlines + y-axis value labels */}
+        {ticks.map((t) => (
+          <g key={t}>
+            <line
+              x1={PAD.left}
+              x2={PAD.left + plotW}
+              y1={yAt(t)}
+              y2={yAt(t)}
+              stroke={t === 0 ? '#e5e7eb' : '#f1f5f9'}
+              strokeWidth={1}
+            />
+            <text
+              x={PAD.left - 12}
+              y={yAt(t)}
+              textAnchor="end"
+              dominantBaseline="middle"
+              fontSize="11"
+              fill="#94a3b8"
+            >
+              {compactNaira(t)}
+            </text>
+          </g>
+        ))}
+
+        {/* X-axis date labels */}
+        {labelIndices.map((i) => (
+          <text
+            key={i}
+            x={xAt(i)}
+            y={baseline + 20}
+            textAnchor={i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle'}
+            fontSize="11"
+            fill="#94a3b8"
+          >
+            {formatChartDate(data[i].date)}
+          </text>
+        ))}
+
+        {area && <path d={area} fill="url(#salesArea)" />}
+        <path
+          d={line}
+          fill="none"
+          stroke={GREEN}
+          strokeWidth={1.25}
+          strokeOpacity={0.85}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+
+        {/* Hover crosshair + point */}
+        {hovered && hover !== null && (
+          <g>
+            <line
+              x1={xAt(hover)}
+              x2={xAt(hover)}
+              y1={PAD.top}
+              y2={baseline}
+              stroke={GREEN}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+              opacity="0.3"
+            />
+            <circle cx={xAt(hover)} cy={yAt(hovered.naira)} r={3.5} fill="#fff" stroke={GREEN} strokeWidth={1.5} />
+          </g>
+        )}
       </svg>
+
+      {hovered && hover !== null && (
+        <div
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-[130%] whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 py-2 text-left shadow-sm"
+          style={{ left: `${(xAt(hover) / CHART_W) * 100}%`, top: `${(yAt(hovered.naira) / CHART_H) * 100}%` }}
+        >
+          <p className="text-[11px] text-gray-500">{formatChartDate(hovered.date)}</p>
+          <p className="text-sm font-semibold text-gray-900 tabular-nums">{formatNaira(hovered.naira)}</p>
+        </div>
+      )}
     </div>
   )
 }
@@ -143,6 +325,22 @@ export default function MerchantDashboardPage() {
     loadVaBalance()
   }, [account?.token])
 
+  const series = useMemo(
+    () => [...(stats?.dailySales || [])].sort((a, b) => a.date.localeCompare(b.date)),
+    [stats],
+  )
+
+  // Real period-over-period change: second half of the window vs the first.
+  const trend = useMemo(() => {
+    if (series.length < 2) return null
+    const half = Math.floor(series.length / 2)
+    const prev = series.slice(0, half).reduce((sum, d) => sum + d.naira, 0)
+    const curr = series.slice(half).reduce((sum, d) => sum + d.naira, 0)
+    if (prev <= 0) return curr > 0 ? { up: true, label: 'New' } : null
+    const pct = Math.round(((curr - prev) / prev) * 100)
+    return { up: pct >= 0, label: `${pct >= 0 ? '+' : ''}${pct}%` }
+  }, [series])
+
   const thClass = 'px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap'
 
   return (
@@ -163,57 +361,48 @@ export default function MerchantDashboardPage() {
           </div>
         </div>
 
-        {/* Stats Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-5 pb-5 border-b border-gray-100">
+        {/* Stats row — flat figures, no filled panels behind them */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-6 mb-6 pb-6 border-b border-gray-100">
           <StatItem
-            icon={<TrendingUp className="w-4 h-4 text-green-600" />}
             label="Total Sales (30d)"
-            valueNaira={formatNaira(stats?.totalSalesNaira || 0)}
-            valueUsdc={formatUsdc(stats?.totalSales || 0)}
-            trend="+12%"
-            trendPositive
+            value={formatNaira(stats?.totalSalesNaira || 0)}
+            sub={`${formatUsdc(stats?.totalSales || 0)} USDC`}
+            loading={loading}
+            trend={trend}
           />
           <StatItem
-            icon={<DollarSign className="w-4 h-4 text-blue-600" />}
             label="Stablecoin Balance"
-            valueNaira={formatNaira((stats?.stablecoinBalance || 0) * 1500)}
-            valueUsdc={formatUsdc(stats?.stablecoinBalance || 0)}
+            value={formatUsdc(stats?.stablecoinBalance || 0)}
+            sub="USDC available"
+            loading={loading}
           />
           <StatItem
-            icon={<Wallet className="w-4 h-4 text-purple-600" />}
             label="VA Balance"
-            valueNaira={formatNaira(vaBalance)}
-            valueUsdc={formatUsdc(vaBalance / 1500)}
+            value={formatNaira(vaBalance)}
+            sub="Naira available"
             loading={vaBalanceLoading}
           />
           <StatItem
-            icon={<Clock className="w-4 h-4 text-orange-600" />}
             label="Pending"
-            valueNaira={`${stats?.pendingTransactions || 0}`}
-            valueUsdc={`${stats?.completedTransactions || 0} completed`}
+            value={`${stats?.pendingTransactions || 0}`}
+            sub={`${stats?.completedTransactions || 0} completed · ${stats?.failedTransactions || 0} failed`}
+            loading={loading}
           />
         </div>
 
         {/* Chart */}
-        <div className="h-40 relative">
+        <div>
           {loading ? (
-            <div className="flex items-center justify-center h-full">
-              <Loader2 size={24} strokeWidth={2} className="animate-spin text-gray-400" />
+            <div className="h-52 flex items-center justify-center">
+              <SquareMorphLoader label="Loading sales…" />
             </div>
-          ) : stats?.dailySales.length ? (
-            <LineChart
-              data={[...stats.dailySales].sort((a, b) => a.date.localeCompare(b.date)).map(d => d.naira)}
-              color="#000"
-            />
+          ) : series.length ? (
+            <SalesChart data={series} />
           ) : (
-            <div className="flex items-center justify-center h-full text-gray-400">
-              <p className="text-sm">No sales data yet</p>
+            <div className="h-40 flex items-center justify-center">
+              <p className="text-sm text-gray-400">No sales data yet</p>
             </div>
           )}
-          <div className="absolute bottom-0 left-0 right-0 flex justify-between text-xs text-gray-400 px-2">
-            <span>30d ago</span>
-            <span>Today</span>
-          </div>
         </div>
       </div>
 
@@ -300,43 +489,40 @@ export default function MerchantDashboardPage() {
 }
 
 function StatItem({
-  icon,
   label,
-  valueNaira,
-  valueUsdc,
-  trend,
-  trendPositive,
+  value,
+  sub,
   loading,
+  trend,
 }: {
-  icon: React.ReactNode
   label: string
-  valueNaira: string
-  valueUsdc: string
-  trend?: string
-  trendPositive?: boolean
+  value: string
+  sub?: string
   loading?: boolean
+  trend?: { up: boolean; label: string } | null
 }) {
   return (
-    <div className="p-4 rounded-xl bg-gray-50 border border-gray-100">
-      <div className="flex items-start justify-between">
-        <div className="flex-1 min-w-0">
-          <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-1 truncate">{label}</p>
-          {loading ? (
-            <div className="h-6 w-24 bg-gray-200 animate-pulse rounded" />
-          ) : (
-            <>
-              <p className="text-xl font-bold text-black tabular-nums truncate">{valueNaira}</p>
-              <p className="text-xs text-gray-500 mt-0.5 truncate">{valueUsdc}</p>
-            </>
+    <div className="min-w-0">
+      <p className="text-[11px] font-medium text-gray-500 uppercase tracking-wider truncate">{label}</p>
+      {loading ? (
+        <>
+          <div className="mt-2 h-6 w-24 bg-gray-100 animate-pulse rounded" />
+          <div className="mt-2 h-3 w-16 bg-gray-100 animate-pulse rounded" />
+        </>
+      ) : (
+        <>
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold text-black tabular-nums truncate">{value}</p>
+          {sub && <p className="mt-0.5 text-xs text-gray-500 truncate">{sub}</p>}
+          {trend && (
+            <p className="mt-1.5 inline-flex items-center gap-1 text-xs">
+              {trend.up
+                ? <TrendingUp size={13} strokeWidth={2} className="text-green-700" />
+                : <TrendingDown size={13} strokeWidth={2} className="text-red-600" />}
+              <span className={trend.up ? 'text-green-700 font-medium' : 'text-red-600 font-medium'}>{trend.label}</span>
+              <span className="text-gray-400">vs previous period</span>
+            </p>
           )}
-        </div>
-        <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center shrink-0">{icon}</div>
-      </div>
-      {trend && (
-        <div className="mt-2 flex items-center gap-1 text-xs">
-          <span className={trendPositive ? 'text-green-600' : 'text-red-600'}>{trend}</span>
-          <span className="text-gray-400">vs last period</span>
-        </div>
+        </>
       )}
     </div>
   )

@@ -3,18 +3,20 @@ import { getAssociatedTokenAddressSync } from '@solana/spl-token'
 import { PublicKey } from '@solana/web3.js'
 
 const RPC = env.rpcFastUrl
-// Endpoint chain. RPCFast is primary. Its load-balanced nodes return
-// partial/inconsistent indexed history (getSignaturesForAddress,
-// getTokenAccountsByOwner) per node, so results are merged across the
-// chain. '/solana-rpc' is same-origin (Vite proxy in dev, Vercel rewrite
-// in prod); the ZeroSpend server proxy is the production fallback because
-// Cloudflare 403s forwarded browser Origin headers. Direct browser calls
-// to api.mainnet-beta.solana.com are deliberately NOT in the chain: they
-// always 403 in-browser and only spam the console.
+// Endpoint chain for account/balance reads. RPCFast is primary; '/solana-rpc'
+// is same-origin (Vite proxy to RPCFast in dev, Vercel rewrite in prod); the
+// ZeroSpend server proxy is the production fallback.
+// Signature history and historical transactions are NOT indexed on RPCFast
+// (getSignaturesForAddress/getTransaction return empty/null for real wallets),
+// so those methods use public mainnet through a separate same-origin proxy.
 const SERVER_RPC_PROXY = env.zerospendUrl
   ? `${env.zerospendUrl.replace(/\/+$/, '')}/api/zerospend/solana-rpc`
   : ''
+const HISTORY_RPC = '/solana-history-rpc'
 const RPC_ENDPOINTS = [...new Set([RPC, '/solana-rpc', SERVER_RPC_PROXY].filter(Boolean) as string[])]
+const HISTORY_ENDPOINTS = [...new Set([HISTORY_RPC, SERVER_RPC_PROXY].filter(Boolean) as string[])]
+const TX_OPTS = { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function rpcPost(url: string, method: string, params: any): Promise<any> {
   const ctrl = new AbortController()
@@ -44,29 +46,75 @@ async function rpcFirst(method: string, params: any): Promise<any> {
   return null
 }
 
-// Collect signatures across ALL endpoints, paginating with `before` and
-// deduping by signature. Load-balanced RPCFast nodes can return partial
-// history for an account, so one page from one endpoint often yields far
-// fewer rows than the wallet actually has.
+// Public mainnet RPC rate-limits aggressively (429), so history requests
+// retry with backoff and are batched whenever possible.
+async function historyFetchJson(url: string, body: any, timeoutMs = 12000): Promise<any> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      })
+      if (res.status === 429) {
+        const retryAfter = Number(res.headers.get('retry-after'))
+        const wait = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 2000)
+          : 500 * (attempt + 1)
+        await sleep(wait)
+        continue
+      }
+      if (!res.ok) return null
+      return await res.json().catch(() => null)
+    } catch {
+      if (attempt < 2) await sleep(300)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return null
+}
+
+// JSON-RPC batch history call (one HTTP request for many getTransaction calls).
+async function historyRpcBatch(method: string, paramsList: any[][]): Promise<any[]> {
+  if (!paramsList.length) return []
+  const body = paramsList.map((params, id) => ({ jsonrpc: '2.0', id, method, params }))
+  for (const url of HISTORY_ENDPOINTS) {
+    const data = await historyFetchJson(url, body, 20000)
+    if (!Array.isArray(data)) continue
+    const byId = new Map<number, any>()
+    for (const item of data) {
+      if (item && typeof item.id === 'number' && !item.error) {
+        byId.set(item.id, item.result ?? null)
+      }
+    }
+    return paramsList.map((_, i) => byId.get(i) ?? null)
+  }
+  return paramsList.map(() => null)
+}
+
+// Collect signatures, paginating with `before` and deduping by signature.
 async function rpcSignatures(address: string, limit: number): Promise<any[]> {
   const seen = new Map<string, any>()
-  for (const url of RPC_ENDPOINTS) {
+  for (const url of HISTORY_ENDPOINTS) {
     let before: string | undefined
+    let gotAny = false
     for (let page = 0; page < 3; page++) {
-      let result: any[] | null = null
-      // One retry per page: the public fallback rate-limits (429) transiently.
-      for (let attempt = 0; attempt < 2 && !result; attempt++) {
-        try {
-          result = await rpcPost(url, 'getSignaturesForAddress', [
-            address,
-            { limit: 100, commitment: 'confirmed', ...(before ? { before } : {}) },
-          ])
-        } catch (e) {
-          if (attempt === 1) console.error('[Solana] getSignatures failed on', url, e)
-        }
-        if (!result) await new Promise(r => setTimeout(r, 600))
-      }
+      const data = await historyFetchJson(url, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getSignaturesForAddress',
+        params: [
+          address,
+          { limit: 100, commitment: 'confirmed', ...(before ? { before } : {}) },
+        ],
+      })
+      const result = !Array.isArray(data) && data && !data.error ? data.result : null
       if (!Array.isArray(result) || result.length === 0) break
+      gotAny = true
       let added = 0
       for (const s of result) {
         if (s?.signature && !seen.has(s.signature)) { seen.set(s.signature, s); added++ }
@@ -75,26 +123,12 @@ async function rpcSignatures(address: string, limit: number): Promise<any[]> {
       if (result.length < 100 || !added || !before) break
       if (seen.size >= limit) break
     }
-    if (seen.size >= limit) break
+    if (gotAny || seen.size >= limit) break
   }
   return [...seen.values()].slice(0, limit)
 }
 
-// getTransaction with endpoint fallback (returns null if unavailable everywhere).
-async function rpcTransaction(signature: string): Promise<any> {
-  for (const url of RPC_ENDPOINTS) {
-    try {
-      const result = await rpcPost(url, 'getTransaction', [
-        signature,
-        { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 },
-      ])
-      if (result?.meta) return result
-    } catch (e) {
-      console.error('[Solana] getTransaction failed on', url, e)
-    }
-  }
-  return null
-}
+const txCache = new Map<string, any>()
 
 // getTokenAccountsByOwner (jsonParsed) returns data as an OBJECT
 // { program, parsed: { info }, space } — unlike getAccountInfo, whose data
@@ -176,20 +210,22 @@ async function fetchTokenBalances(owner: string): Promise<TokenBalance[]> {
     })
   }
 
-  for (const url of RPC_ENDPOINTS) {
-    for (const programId of TOKEN_PROGRAMS) {
-      const result = await rpcPost(url, 'getTokenAccountsByOwner', [
+  const ownerQueries = RPC_ENDPOINTS.flatMap(url =>
+    TOKEN_PROGRAMS.map(programId =>
+      rpcPost(url, 'getTokenAccountsByOwner', [
         owner,
         { programId },
         { encoding: 'jsonParsed' },
       ]).catch(() => null)
-      const accounts = result?.value || []
-      for (const acc of accounts) {
-        const info = tokenAccountInfo(acc)
-        if (!info.mint) continue
-        const t = info.tokenAmount || {}
-        consider(info.mint, Number(t.uiAmountString ?? t.uiAmount ?? 0), t.decimals || 0, t.uiAmountString || '0')
-      }
+    )
+  )
+  for (const result of await Promise.all(ownerQueries)) {
+    const accounts = result?.value || []
+    for (const acc of accounts) {
+      const info = tokenAccountInfo(acc)
+      if (!info.mint) continue
+      const t = info.tokenAmount || {}
+      consider(info.mint, Number(t.uiAmountString ?? t.uiAmount ?? 0), t.decimals || 0, t.uiAmountString || '0')
     }
   }
 
@@ -198,17 +234,127 @@ async function fetchTokenBalances(owner: string): Promise<TokenBalance[]> {
   let ownerPk: PublicKey | null = null
   try { ownerPk = new PublicKey(owner) } catch { ownerPk = null }
   if (ownerPk) {
-    for (const mint of [USDC_MINT, USDT_MINT]) {
+    await Promise.all([USDC_MINT, USDT_MINT].map(async (mint) => {
       try {
-        const ata = getAssociatedTokenAddressSync(new PublicKey(mint), ownerPk).toBase58()
+        const ata = getAssociatedTokenAddressSync(new PublicKey(mint), ownerPk!).toBase58()
         const res = await rpcFirst('getTokenAccountBalance', [ata])
         const v = res?.value
         if (v) consider(mint, Number(v.uiAmountString ?? v.uiAmount ?? 0), v.decimals || 0, v.uiAmountString || '0')
       } catch { /* ATA may not exist yet */ }
-    }
+    }))
   }
 
   return [...byMint.values()]
+}
+
+const activityInflight = new Map<string, Promise<ActivityItem[]>>()
+
+async function fetchRecentActivity(address: string, limit: number): Promise<ActivityItem[]> {
+  // Over-fetch signatures: recent txs often include failures (skipped),
+  // expired entries (null meta) and no-op txs, so scan a deep buffer until
+  // `limit` real balance-change rows are found.
+  const sigs = await rpcSignatures(address, Math.min(limit * 10, 300))
+  const real: ActivityItem[] = []
+  const placeholders: ActivityItem[] = []
+  const candidates = sigs.filter((s: any) => !s.err)
+  const deadline = Date.now() + 12000
+  const BATCH_SIZE = 20
+
+  for (let i = 0; i < candidates.length && real.length < limit && Date.now() < deadline; i += BATCH_SIZE) {
+    const batch = candidates.slice(i, i + BATCH_SIZE)
+    const batchSigs: string[] = batch.map((s: any) => s.signature)
+    const uncached = batchSigs.filter((sig) => !txCache.has(sig))
+    if (uncached.length) {
+      const fetched = await historyRpcBatch(
+        'getTransaction',
+        uncached.map((sig) => [sig, TX_OPTS]),
+      )
+      if (txCache.size > 800) txCache.clear()
+      uncached.forEach((sig, idx) => {
+        const result = fetched[idx]
+        if (result?.meta) txCache.set(sig, result)
+      })
+    }
+
+    for (let j = 0; j < batch.length; j++) {
+      const s = batch[j]
+      const tx = txCache.get(s.signature) ?? null
+      const dateStr = s.blockTime ? new Date(s.blockTime * 1000).toISOString() : new Date().toISOString()
+      if (!tx?.meta) {
+        placeholders.push({ label: 'On-chain transaction', amount: '—', type: 'out', date: dateStr, signature: s.signature })
+        continue
+      }
+
+      const meta = tx.meta
+      const msg = tx.transaction?.message || {}
+      const keys: Array<{ pubkey: string }> = msg.accountKeys || []
+      // Versioned txs can reference the owner only via address lookup tables.
+      const loaded = [
+        ...(msg.loadedAddresses?.writable || []),
+        ...(msg.loadedAddresses?.readonly || []),
+      ].map((pubkey: string) => ({ pubkey }))
+      const allKeys = [...keys, ...loaded]
+      const idx = allKeys.findIndex(k => k.pubkey === address)
+
+      const preSol = idx >= 0 ? (meta.preBalances?.[idx] ?? 0) : 0
+      const postSol = idx >= 0 ? (meta.postBalances?.[idx] ?? 0) : 0
+      const solDelta = (postSol - preSol) / 1e9
+
+      const preTok = (meta.preTokenBalances || []).filter((b: any) => b.owner === address)
+      const postTok = (meta.postTokenBalances || []).filter((b: any) => b.owner === address)
+
+      // Net token deltas per account (handles opened, closed & modified accounts).
+      const deltas = new Map<number, { mint: string; delta: number }>()
+      for (const pre of preTok) {
+        deltas.set(pre.accountIndex, { mint: pre.mint, delta: -(pre.uiTokenAmount?.uiAmount || 0) })
+      }
+      for (const post of postTok) {
+        const prev = deltas.get(post.accountIndex)
+        deltas.set(post.accountIndex, {
+          mint: post.mint,
+          delta: (prev?.delta || 0) + (post.uiTokenAmount?.uiAmount || 0),
+        })
+      }
+
+      let best: { symbol: string; delta: number } | null = null
+      for (const { mint, delta } of deltas.values()) {
+        if (!delta) continue
+        if (!best || Math.abs(delta) > Math.abs(best.delta)) {
+          const known = KNOWN_TOKENS[mint]
+          const symbol = known?.symbol || `${mint.slice(0, 4)}…${mint.slice(-4)}`
+          best = { symbol, delta }
+        }
+      }
+
+      if (best) {
+        const type = best.delta > 0 ? 'in' : 'out'
+        real.push({
+          label: `${type === 'in' ? 'Received' : 'Sent'} ${best.symbol}`,
+          amount: `${Math.abs(best.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${best.symbol}`,
+          type,
+          date: dateStr,
+          signature: s.signature,
+        })
+      } else if (solDelta !== 0) {
+        const type = solDelta > 0 ? 'in' : 'out'
+        real.push({
+          label: `${type === 'in' ? 'Received' : 'Sent'} SOL`,
+          amount: `${Math.abs(solDelta).toLocaleString(undefined, { maximumFractionDigits: 6 })} SOL`,
+          type,
+          date: dateStr,
+          signature: s.signature,
+        })
+      } else {
+        // Successful tx but no net balance change for this owner.
+        placeholders.push({ label: 'On-chain transaction', amount: '—', type: 'out', date: dateStr, signature: s.signature })
+      }
+    }
+  }
+
+  // Real balance-change rows first; unparsable/no-op entries only fill any
+  // remaining slots so the list shows up to `limit` rows whenever the
+  // wallet has that many transactions.
+  return [...real, ...placeholders].slice(0, limit)
 }
 
 export const solanaApi = {
@@ -243,96 +389,14 @@ export const solanaApi = {
   // Detects SOL + ANY SPL token send/receive by diffing pre/post balances.
   getRecentActivity: async (address: string, limit = 10): Promise<ActivityItem[]> => {
     if (!address) return []
-    // Over-fetch signatures: recent txs often include failures (skipped),
-    // expired entries (null meta) and no-op txs, so scan a deep buffer in
-    // parallel batches until `limit` real balance-change rows are found.
-    const sigs = await solanaApi.getSignatures(address, Math.min(limit * 10, 300))
-    const real: ActivityItem[] = []
-    const placeholders: ActivityItem[] = []
-    const candidates = sigs.filter((s: any) => !s.err)
-
-    for (let i = 0; i < candidates.length && real.length < limit; i += 10) {
-      const batch = candidates.slice(i, i + 10)
-      const txs = await Promise.all(batch.map((s: any) => rpcTransaction(s.signature).catch(() => null)))
-      for (let j = 0; j < batch.length; j++) {
-        const s = batch[j]
-        const tx = txs[j]
-        const dateStr = s.blockTime ? new Date(s.blockTime * 1000).toISOString() : new Date().toISOString()
-        if (!tx?.meta) {
-          placeholders.push({ label: 'On-chain transaction', amount: '—', type: 'out', date: dateStr, signature: s.signature })
-          continue
-        }
-
-        const meta = tx.meta
-        const msg = tx.transaction?.message || {}
-        const keys: Array<{ pubkey: string }> = msg.accountKeys || []
-        // Versioned txs can reference the owner only via address lookup tables.
-        const loaded = [
-          ...(msg.loadedAddresses?.writable || []),
-          ...(msg.loadedAddresses?.readonly || []),
-        ].map((pubkey: string) => ({ pubkey }))
-        const allKeys = [...keys, ...loaded]
-        const idx = allKeys.findIndex(k => k.pubkey === address)
-
-        const preSol = idx >= 0 ? (meta.preBalances?.[idx] ?? 0) : 0
-        const postSol = idx >= 0 ? (meta.postBalances?.[idx] ?? 0) : 0
-        const solDelta = (postSol - preSol) / 1e9
-
-        const preTok = (meta.preTokenBalances || []).filter((b: any) => b.owner === address)
-        const postTok = (meta.postTokenBalances || []).filter((b: any) => b.owner === address)
-
-        // Net token deltas per account (handles opened, closed & modified accounts).
-        const deltas = new Map<number, { mint: string; delta: number }>()
-        for (const pre of preTok) {
-          deltas.set(pre.accountIndex, { mint: pre.mint, delta: -(pre.uiTokenAmount?.uiAmount || 0) })
-        }
-        for (const post of postTok) {
-          const prev = deltas.get(post.accountIndex)
-          deltas.set(post.accountIndex, {
-            mint: post.mint,
-            delta: (prev?.delta || 0) + (post.uiTokenAmount?.uiAmount || 0),
-          })
-        }
-
-        let best: { symbol: string; delta: number } | null = null
-        for (const { mint, delta } of deltas.values()) {
-          if (!delta) continue
-          if (!best || Math.abs(delta) > Math.abs(best.delta)) {
-            const known = KNOWN_TOKENS[mint]
-            const symbol = known?.symbol || `${mint.slice(0, 4)}…${mint.slice(-4)}`
-            best = { symbol, delta }
-          }
-        }
-
-        if (best) {
-          const type = best.delta > 0 ? 'in' : 'out'
-          real.push({
-            label: `${type === 'in' ? 'Received' : 'Sent'} ${best.symbol}`,
-            amount: `${Math.abs(best.delta).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${best.symbol}`,
-            type,
-            date: dateStr,
-            signature: s.signature,
-          })
-        } else if (solDelta !== 0) {
-          const type = solDelta > 0 ? 'in' : 'out'
-          real.push({
-            label: `${type === 'in' ? 'Received' : 'Sent'} SOL`,
-            amount: `${Math.abs(solDelta).toLocaleString(undefined, { maximumFractionDigits: 6 })} SOL`,
-            type,
-            date: dateStr,
-            signature: s.signature,
-          })
-        } else {
-          // Successful tx but no net balance change for this owner.
-          placeholders.push({ label: 'On-chain transaction', amount: '—', type: 'out', date: dateStr, signature: s.signature })
-        }
-      }
-    }
-
-    // Real balance-change rows first; unparsable/no-op entries only fill any
-    // remaining slots so the list shows up to `limit` rows whenever the
-    // wallet has that many transactions.
-    return [...real, ...placeholders].slice(0, limit)
+    const key = `${address}:${limit}`
+    const inflight = activityInflight.get(key)
+    if (inflight) return inflight
+    const promise = fetchRecentActivity(address, limit).finally(() => {
+      if (activityInflight.get(key) === promise) activityInflight.delete(key)
+    })
+    activityInflight.set(key, promise)
+    return promise
   },
 
   // Native SOL balance for an address (in SOL).
@@ -362,9 +426,12 @@ export const solanaApi = {
 export const coingeckoApi = {
   // Simple prices for SOL/USDC/USDT in USD
   getPrices: async (): Promise<{ usdc: number; usdt: number; sol: number }> => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 6000)
     try {
       const res = await fetch(
-        'https://api.coingecko.com/api/v3/simple/price?ids=usd-coin,tether,solana&vs_currencies=usd&include_24hr_change=true'
+        'https://api.coingecko.com/api/v3/simple/price?ids=usd-coin,tether,solana&vs_currencies=usd&include_24hr_change=true',
+        { signal: ctrl.signal },
       )
       const data = await res.json()
       return {
@@ -375,6 +442,8 @@ export const coingeckoApi = {
     } catch (e) {
       console.error('[CoinGecko] Failed to fetch prices:', e)
       return { usdc: 1, usdt: 1, sol: 0 }
+    } finally {
+      clearTimeout(timer)
     }
   },
 
