@@ -19,10 +19,10 @@ export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
   const emptyLabel = tab === 'web3' ? 'No on-chain activity yet' : 'No virtual account activity yet'
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-6">
-      <div className="flex items-center justify-between mb-2">
+    <div className="bg-white border border-gray-200 rounded-xl p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 className="text-sm font-semibold text-gray-700">Recent Transactions</h3>
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5">
+        <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5 shrink-0">
           <button
             onClick={() => setTab('web3')}
             className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
@@ -42,7 +42,7 @@ export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
         </div>
       </div>
 
-      <div className="max-h-[400px] overflow-y-auto">
+      <div className="max-h-[400px] overflow-y-auto overflow-x-hidden">
         {rows.length > 0 ? (
           <TransactionsTable rows={rows} />
         ) : (

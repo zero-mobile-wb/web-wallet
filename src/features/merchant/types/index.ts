@@ -72,6 +72,11 @@ export interface Invoice {
   paymentMethod?: 'usdc' | 'ngn'
   vaAccountNumber?: string
   vaBankName?: string
+  recipient?: string
+  solanaPayUrl?: string
+  solanaPayReference?: string
+  paidAt?: string | null
+  paidViaSignature?: string | null
 }
 
 export interface Checkout {
@@ -79,6 +84,7 @@ export interface Checkout {
   reference: string
   txRef: string
   amount: number
+  amountUsdc?: number
   currency: 'NGN'
   checkoutUrl: string
   status: 'pending' | 'completed' | 'failed' | 'expired'
@@ -92,6 +98,14 @@ export interface Checkout {
   usdValue: number
   nairaValue: number
   type?: 'invoice' | 'checkout'
+  paymentMethod?: 'usdc' | 'ngn'
+  recipient?: string
+  address?: string
+  network?: string
+  solanaPayUrl?: string
+  solanaPayReference?: string
+  paidAt?: string | null
+  paidViaSignature?: string | null
 }
 
 export type MerchantTransaction = Invoice | Checkout
@@ -122,10 +136,12 @@ export interface CreateInvoiceRequest {
 
 export interface CreateCheckoutRequest {
   amount: number
-  currency: 'NGN'
-  email: string
+  currency?: 'NGN'
+  email?: string
   memo?: string
   reference?: string
   redirectUrl?: string
   metadata?: Record<string, any>
+  /** Merchant Solana wallet — receives the USDC via Solana Pay. */
+  walletAddress?: string
 }

@@ -1,16 +1,11 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   FileText,
-  CreditCard,
   ChevronRight,
   TrendingUp,
   TrendingDown,
-  Clock,
   RefreshCw,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
 } from 'lucide-react'
 import SquareMorphLoader from '../../../components/SquareMorphLoader'
 import { useAuth } from '../../../contexts/AuthContext'
@@ -36,44 +31,27 @@ function formatDate(dateStr: string): string {
   })
 }
 
-function getStatusColor(status: string): string {
+function getStatusMeta(status: string): { label: string; text: string; dot: string } {
   switch (status) {
-    case 'completed': return 'bg-green-100 text-green-700'
-    case 'pending': return 'bg-yellow-100 text-yellow-700'
-    case 'failed': return 'bg-red-100 text-red-700'
-    case 'expired': return 'bg-gray-100 text-gray-700'
-    default: return 'bg-gray-100 text-gray-700'
+    case 'completed': return { label: 'Completed', text: 'text-green-700', dot: 'bg-green-600' }
+    case 'pending': return { label: 'Pending', text: 'text-amber-700', dot: 'bg-amber-500' }
+    case 'failed': return { label: 'Failed', text: 'text-red-600', dot: 'bg-red-500' }
+    case 'expired': return { label: 'Expired', text: 'text-gray-500', dot: 'bg-gray-300' }
+    default: return {
+      label: status ? status.charAt(0).toUpperCase() + status.slice(1) : '—',
+      text: 'text-gray-500',
+      dot: 'bg-gray-300',
+    }
   }
-}
-
-function getStatusIcon(status: string) {
-  switch (status) {
-    case 'completed': return <CheckCircle size={12} strokeWidth={2} className="text-green-600" />
-    case 'pending': return <Clock size={12} strokeWidth={2} className="text-yellow-600 animate-spin" />
-    case 'failed': return <XCircle size={12} strokeWidth={2} className="text-red-600" />
-    case 'expired': return <AlertCircle size={12} strokeWidth={2} className="text-gray-500" />
-    default: return <Clock size={12} strokeWidth={2} className="text-gray-500" />
-  }
-}
-
-function getTypeBadge(isInvoice: boolean) {
-  return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${
-      isInvoice ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'
-    }`}>
-      {isInvoice ? <FileText size={10} strokeWidth={2} /> : <CreditCard size={10} strokeWidth={2} />}
-      {isInvoice ? 'Invoice' : 'Checkout'}
-    </span>
-  )
 }
 
 // ---------------------------------------------------------------------------
 // Sales chart
 // ---------------------------------------------------------------------------
 
-const CHART_W = 760
-const CHART_H = 260
-const PAD = { top: 18, right: 18, bottom: 30, left: 66 }
+const DEFAULT_CHART_W = 960
+const CHART_H = 200
+const PAD = { top: 14, right: 18, bottom: 26, left: 60 }
 const GREEN = '#166534'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -152,8 +130,23 @@ function monotonePath(pts: ReadonlyArray<readonly [number, number]>): string {
 
 function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
   const [hover, setHover] = useState<number | null>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [chartW, setChartW] = useState(DEFAULT_CHART_W)
 
-  const plotW = CHART_W - PAD.left - PAD.right
+  // Match the viewBox width to the rendered width so the chart spans the full
+  // card edge-to-edge at a constant height — no right-hand gap and no
+  // squashing on narrow screens.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const ro = new ResizeObserver((entries) => {
+      setChartW(Math.max(280, Math.round(entries[0].contentRect.width)))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const plotW = chartW - PAD.left - PAD.right
   const plotH = CHART_H - PAD.top - PAD.bottom
   const baseline = PAD.top + plotH
 
@@ -171,15 +164,16 @@ function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
       ? `${line} L${Math.round(xAt(data.length - 1) * 100) / 100} ${baseline} L${Math.round(xAt(0) * 100) / 100} ${baseline} Z`
       : ''
 
-  // Evenly spaced date labels, thinned out so they never collide.
-  const labelEvery = Math.max(1, Math.ceil(data.length / 6))
+  // Evenly spaced date labels, thinned out to fit the current width.
+  const labelSlots = Math.max(4, Math.floor(chartW / 120))
+  const labelEvery = Math.max(1, Math.ceil(data.length / labelSlots))
   const labelIndices = data.map((_, i) => i).filter((i) => i % labelEvery === 0)
   if (data.length > 1 && !labelIndices.includes(data.length - 1)) labelIndices.push(data.length - 1)
 
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (data.length === 0) return
     const rect = e.currentTarget.getBoundingClientRect()
-    const vx = ((e.clientX - rect.left) / rect.width) * CHART_W
+    const vx = ((e.clientX - rect.left) / rect.width) * chartW
     const i = stepX > 0 ? Math.round((vx - PAD.left) / stepX) : 0
     setHover(Math.max(0, Math.min(data.length - 1, i)))
   }
@@ -187,10 +181,11 @@ function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
   const hovered = hover !== null ? data[hover] : undefined
 
   return (
-    <div className="relative w-full">
+    <div ref={wrapRef} className="relative w-full">
       <svg
-        viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-        className="w-full h-auto block touch-none"
+        viewBox={`0 0 ${chartW} ${CHART_H}`}
+        className="w-full block touch-none"
+        style={{ height: CHART_H }}
         role="img"
         aria-label="Daily sales for the last 30 days"
         onPointerMove={onMove}
@@ -219,7 +214,7 @@ function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
               y={yAt(t)}
               textAnchor="end"
               dominantBaseline="middle"
-              fontSize="11"
+              fontSize="12"
               fill="#94a3b8"
             >
               {compactNaira(t)}
@@ -234,7 +229,7 @@ function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
             x={xAt(i)}
             y={baseline + 20}
             textAnchor={i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle'}
-            fontSize="11"
+            fontSize="12"
             fill="#94a3b8"
           >
             {formatChartDate(data[i].date)}
@@ -273,7 +268,7 @@ function SalesChart({ data }: { data: { date: string; naira: number }[] }) {
       {hovered && hover !== null && (
         <div
           className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-[130%] whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 py-2 text-left shadow-sm"
-          style={{ left: `${(xAt(hover) / CHART_W) * 100}%`, top: `${(yAt(hovered.naira) / CHART_H) * 100}%` }}
+          style={{ left: `${(xAt(hover) / chartW) * 100}%`, top: `${(yAt(hovered.naira) / CHART_H) * 100}%` }}
         >
           <p className="text-[11px] text-gray-500">{formatChartDate(hovered.date)}</p>
           <p className="text-sm font-semibold text-gray-900 tabular-nums">{formatNaira(hovered.naira)}</p>
@@ -341,20 +336,20 @@ export default function MerchantDashboardPage() {
     return { up: pct >= 0, label: `${pct >= 0 ? '+' : ''}${pct}%` }
   }, [series])
 
-  const thClass = 'px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap'
+  const thClass = 'px-4 sm:px-5 py-3 text-left text-[11px] font-medium text-gray-400 uppercase tracking-wider whitespace-nowrap'
 
   return (
     <div className="space-y-6 px-4 md:px-6 py-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl md:text-3xl font-bold text-black">Dashboard</h1>
-        <p className="text-gray-500 mt-1">Welcome back, {account?.name || 'Merchant'}</p>
+        <h1 className="text-xl md:text-2xl font-semibold text-black">Dashboard</h1>
+        <p className="text-sm text-gray-500 mt-1">Welcome back, {account?.name || 'Merchant'}</p>
       </div>
 
       {/* Sales Overview */}
-      <div className="bg-white border border-gray-200 rounded-2xl p-5">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-bold text-black">Sales Overview (30 days)</h2>
+      <div className="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold text-black">Sales Overview (30 days)</h2>
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <RefreshCw size={14} className="cursor-pointer hover:text-black" onClick={loadData} />
             <span>Refresh</span>
@@ -408,74 +403,91 @@ export default function MerchantDashboardPage() {
 
       {/* Recent Transactions — table under the Sales Overview */}
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-bold text-black">Recent Transactions</h2>
+        <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-gray-100">
+          <h2 className="text-base font-semibold text-black">Recent Transactions</h2>
           <Link to="/merchant/transactions" className="text-sm text-green-600 hover:underline flex items-center gap-1">
             View all <ChevronRight size={12} strokeWidth={2} />
           </Link>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px]">
-            <thead className="bg-gray-50 border-b border-gray-100">
+          <table className="w-full">
+            <thead className="border-b border-gray-100">
               <tr>
-                <th className={thClass}>Reference</th>
-                <th className={thClass}>Customer</th>
-                <th className={thClass}>Type</th>
+                <th className={thClass}>Transaction</th>
+                <th className={`${thClass} hidden md:table-cell`}>Customer</th>
                 <th className={thClass}>Amount</th>
                 <th className={thClass}>Status</th>
-                <th className={thClass}>Date</th>
+                <th className={`${thClass} hidden sm:table-cell`}>Date</th>
+                <th className="px-4 sm:px-5 py-3"><span className="sr-only">Open</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-gray-50">
               {loading ? (
                 Array.from({ length: 3 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td className="px-5 py-4"><div className="h-4 w-32 bg-gray-100 rounded" /></td>
-                    <td className="px-5 py-4"><div className="h-4 w-24 bg-gray-100 rounded" /></td>
-                    <td className="px-5 py-4"><div className="h-5 w-16 bg-gray-100 rounded-full" /></td>
-                    <td className="px-5 py-4"><div className="h-4 w-20 bg-gray-100 rounded" /></td>
-                    <td className="px-5 py-4"><div className="h-5 w-20 bg-gray-100 rounded-full" /></td>
-                    <td className="px-5 py-4"><div className="h-4 w-28 bg-gray-100 rounded" /></td>
+                    <td className="px-4 sm:px-5 py-4">
+                      <div className="h-4 w-32 bg-gray-100" />
+                      <div className="mt-2 h-3 w-14 bg-gray-100" />
+                    </td>
+                    <td className="hidden md:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-24 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4">
+                      <div className="h-4 w-20 bg-gray-100" />
+                      <div className="mt-2 h-3 w-12 bg-gray-100" />
+                    </td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-3 w-16 bg-gray-100" /></td>
+                    <td className="hidden sm:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-28 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="ml-auto h-4 w-4 bg-gray-100" /></td>
                   </tr>
                 ))
               ) : recentTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center">
-                    <FileText size={32} strokeWidth={1.5} className="mx-auto mb-2 text-gray-300" />
+                  <td colSpan={6} className="px-5 py-14 text-center">
+                    <FileText size={28} strokeWidth={1.5} className="mx-auto mb-2 text-gray-200" />
                     <p className="text-sm text-gray-500">No transactions yet</p>
-                    <p className="text-xs text-gray-400">Create an invoice or checkout to start</p>
+                    <p className="text-xs text-gray-400 mt-0.5">Create an invoice or checkout to start</p>
                   </td>
                 </tr>
               ) : (
                 recentTransactions.map((tx) => {
                   const isInvoice = tx.type ? tx.type === 'invoice' : tx.reference.startsWith('inv_')
+                  const status = getStatusMeta(tx.status)
+                  const customer = tx.customerName || tx.customerEmail || '—'
                   return (
                     <tr
                       key={tx.id}
                       onClick={() => navigate(`/merchant/${isInvoice ? 'invoices' : 'checkouts'}/${tx.id}`)}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
+                      className="group cursor-pointer transition-colors hover:bg-gray-50/70"
                     >
-                      <td className="px-5 py-4">
-                        <code className="font-mono text-sm text-gray-900 bg-gray-50 px-2 py-1 rounded whitespace-nowrap">{tx.reference}</code>
+                      <td className="px-4 sm:px-5 py-4">
+                        <p className="font-mono text-[13px] text-gray-900 whitespace-nowrap">{tx.reference}</p>
+                        <p className="mt-0.5 text-[11px] text-gray-400">{isInvoice ? 'Invoice' : 'Checkout'}</p>
                       </td>
-                      <td className="px-5 py-4">
-                        <p className="text-sm font-medium text-gray-900 whitespace-nowrap">{tx.customerName || tx.customerEmail || 'Anonymous customer'}</p>
+                      <td className="hidden md:table-cell px-4 sm:px-5 py-4">
+                        <p className="text-sm text-gray-700 truncate max-w-[220px]">{customer}</p>
                         {tx.customerEmail && tx.customerName && (
-                          <p className="text-xs text-gray-400 whitespace-nowrap">{tx.customerEmail}</p>
+                          <p className="mt-0.5 text-xs text-gray-400 truncate max-w-[220px]">{tx.customerEmail}</p>
                         )}
                       </td>
-                      <td className="px-5 py-4">{getTypeBadge(isInvoice)}</td>
-                      <td className="px-5 py-4 whitespace-nowrap">
-                        <p className="text-sm font-bold text-black tabular-nums">{formatNaira(tx.nairaValue)}</p>
-                        <p className="text-xs text-gray-500 tabular-nums">{formatUsdc(tx.usdValue)}</p>
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <p className="text-sm font-medium text-gray-900 tabular-nums">{formatNaira(tx.nairaValue)}</p>
+                        <p className="mt-0.5 text-xs text-gray-400 tabular-nums">{formatUsdc(tx.usdValue)}</p>
                       </td>
-                      <td className="px-5 py-4">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap ${getStatusColor(tx.status)}`}>
-                          {getStatusIcon(tx.status)}
-                          {tx.status.charAt(0).toUpperCase() + tx.status.slice(1)}
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                          <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                          {status.label}
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-sm text-gray-500 whitespace-nowrap">{formatDate(tx.createdAt)}</td>
+                      <td className="hidden sm:table-cell px-4 sm:px-5 py-4 text-sm text-gray-500 whitespace-nowrap">
+                        {formatDate(tx.createdAt)}
+                      </td>
+                      <td className="px-4 sm:px-5 py-4 text-right">
+                        <ChevronRight
+                          size={16}
+                          strokeWidth={2}
+                          className="inline text-gray-300 transition-colors group-hover:text-gray-600"
+                        />
+                      </td>
                     </tr>
                   )
                 })
@@ -511,14 +523,14 @@ function StatItem({
         </>
       ) : (
         <>
-          <p className="mt-1.5 text-xl sm:text-2xl font-bold text-black tabular-nums truncate">{value}</p>
+          <p className="mt-1.5 text-lg sm:text-xl font-medium text-gray-900 tabular-nums truncate">{value}</p>
           {sub && <p className="mt-0.5 text-xs text-gray-500 truncate">{sub}</p>}
           {trend && (
             <p className="mt-1.5 inline-flex items-center gap-1 text-xs">
               {trend.up
                 ? <TrendingUp size={13} strokeWidth={2} className="text-green-700" />
                 : <TrendingDown size={13} strokeWidth={2} className="text-red-600" />}
-              <span className={trend.up ? 'text-green-700 font-medium' : 'text-red-600 font-medium'}>{trend.label}</span>
+              <span className={trend.up ? 'text-green-700' : 'text-red-600'}>{trend.label}</span>
               <span className="text-gray-400">vs previous period</span>
             </p>
           )}

@@ -203,12 +203,12 @@ export default function Dashboard() {
   const chartData = [...dailyActivity.values()].sort((a, b) => a.date.localeCompare(b.date))
 
   return (
-    <div className="min-h-screen bg-white text-black">
-      <main className="w-full px-4 py-6 sm:px-6">
-        <div className="mb-8">
+    <div className="bg-white text-black">
+      <main className="w-full px-4 py-5 sm:px-6 sm:py-6">
+        <div className="mb-6 sm:mb-8">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
             <div>
-              <h1 className="text-2xl font-bold text-black mb-2">Dashboard</h1>
+              <h1 className="text-xl sm:text-2xl font-bold text-black mb-2">Dashboard</h1>
               <p className="text-sm text-gray-500">Welcome back to your Zero Wallet</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -218,7 +218,7 @@ export default function Dashboard() {
           {!isAuthenticated && (
                 <button
                   onClick={onOpenZerospendSetup}
-                  className="bg-green-800 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-green-900 transition-colors"
+                  className="bg-green-800 text-white px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap hover:bg-green-900 transition-colors"
                 >
                   Setup ZeroSpend
                 </button>
@@ -265,7 +265,7 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="flex lg:grid lg:grid-cols-4 gap-4 mb-8 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 snap-x snap-mandatory">
+        <div className="flex lg:grid lg:grid-cols-4 gap-4 mb-6 sm:mb-8 overflow-x-auto lg:overflow-visible snap-x snap-mandatory">
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
             <WalletBalanceCard
               balance={usdcBalance.toFixed(2)}
@@ -280,9 +280,9 @@ export default function Dashboard() {
               logo={usdtLogo}
             />
           </div>
-          <div className="shrink-0 basis-full lg:basis-auto snap-start bg-green-800 text-white rounded-xl p-6">
+          <div className="shrink-0 basis-full lg:basis-auto snap-start bg-green-800 text-white rounded-xl p-5 sm:p-6">
             <p className="text-sm text-gray-300 mb-2">Wallet Value</p>
-            <p className="text-3xl font-bold">${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
+            <p className="text-2xl sm:text-3xl font-bold">${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
             <p className="text-xs text-gray-400 mt-2">USDC + USDT</p>
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start">

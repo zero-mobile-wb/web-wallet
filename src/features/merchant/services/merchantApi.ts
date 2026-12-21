@@ -86,6 +86,9 @@ export const merchantApi = {
   getInvoice: (token: string, id: string) =>
     get<{ success: true; invoice: Invoice }>(`/api/zerospend/merchant/invoices/${id}`, token).then(r => r.invoice),
 
+  deleteInvoice: (token: string, id: string) =>
+    del<{ success: true; deletedId: string; reference: string }>(`/api/zerospend/merchant/invoices/${id}`, token),
+
   // Checkout (Hosted Payment Page)
   createCheckout: (token: string, req: CreateCheckoutRequest) =>
     post<{ success: true; checkout: Checkout }>('/api/zerospend/merchant/checkout', req, token),
@@ -95,6 +98,9 @@ export const merchantApi = {
 
   getCheckout: (token: string, id: string) =>
     get<{ success: true; checkout: Checkout }>(`/api/zerospend/merchant/checkouts/${id}`, token).then(r => r.checkout),
+
+  deleteCheckout: (token: string, id: string) =>
+    del<{ success: true; deletedId: string; reference: string }>(`/api/zerospend/merchant/checkouts/${id}`, token),
 
   // Unified transaction history
   getTransactions: (token: string, limit = 50) =>

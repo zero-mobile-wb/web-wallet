@@ -4,15 +4,13 @@ import {
   Plus,
   Search,
   Copy,
-  CheckCircle,
-  Clock,
-  XCircle,
-  AlertCircle,
   ChevronRight,
   QrCode,
   Link2,
   ExternalLink,
   Check,
+  Trash2,
+  Loader2,
 } from 'lucide-react'
 import { useAuth } from '../../../contexts/AuthContext'
 import { merchantApi } from '../services/merchantApi'
@@ -36,20 +34,18 @@ function formatDate(dateStr: string): string {
   })
 }
 
-function getStatusBadge(status: string) {
-  const configs: Record<string, { icon: React.ReactNode; label: string; className: string }> = {
-    completed: { icon: <CheckCircle size={12} strokeWidth={2} />, label: 'Completed', className: 'bg-green-100 text-green-700' },
-    pending: { icon: <Clock size={12} strokeWidth={2} className="animate-spin" />, label: 'Pending', className: 'bg-yellow-100 text-yellow-700' },
-    failed: { icon: <XCircle size={12} strokeWidth={2} />, label: 'Failed', className: 'bg-red-100 text-red-700' },
-    expired: { icon: <AlertCircle size={12} strokeWidth={2} />, label: 'Expired', className: 'bg-gray-100 text-gray-700' },
+function getStatusMeta(status: string): { label: string; text: string; dot: string } {
+  switch (status) {
+    case 'completed': return { label: 'Completed', text: 'text-green-700', dot: 'bg-green-600' }
+    case 'pending': return { label: 'Pending', text: 'text-amber-700', dot: 'bg-amber-500' }
+    case 'failed': return { label: 'Failed', text: 'text-red-600', dot: 'bg-red-500' }
+    case 'expired': return { label: 'Expired', text: 'text-gray-500', dot: 'bg-gray-300' }
+    default: return {
+      label: status ? status.charAt(0).toUpperCase() + status.slice(1) : '—',
+      text: 'text-gray-500',
+      dot: 'bg-gray-300',
+    }
   }
-  const cfg = configs[status] || configs.pending
-  return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${cfg.className}`}>
-      {cfg.icon}
-      {cfg.label}
-    </span>
-  )
 }
 
 export default function MerchantInvoicesPage() {
@@ -58,6 +54,24 @@ export default function MerchantInvoicesPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed' | 'failed'>('all')
+  const [deleteTarget, setDeleteTarget] = useState<Invoice | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const confirmDelete = async () => {
+    if (!account?.token || !deleteTarget) return
+    setDeleting(true)
+    setActionError(null)
+    try {
+      await merchantApi.deleteInvoice(account.token, deleteTarget.id)
+      setInvoices((prev) => prev.filter((i) => i.id !== deleteTarget.id))
+      setDeleteTarget(null)
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to delete invoice')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const loadInvoices = async () => {
     if (!account?.token) return
@@ -93,6 +107,8 @@ export default function MerchantInvoicesPage() {
     setCopiedRef(inv.reference)
     window.setTimeout(() => setCopiedRef((r) => (r === inv.reference ? null : r)), 2000)
   }
+
+  const thClass = 'px-4 sm:px-5 py-3 text-left text-[11px] font-medium text-gray-400 uppercase tracking-wider whitespace-nowrap'
 
   return (
     <div className="space-y-6 px-4 md:px-6 py-6">
@@ -139,26 +155,26 @@ export default function MerchantInvoicesPage() {
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
           <div className="overflow-x-auto" aria-busy="true" aria-label="Loading invoices">
-            <table className="w-full min-w-[760px]">
-              <thead className="bg-gray-50 border-b border-gray-100">
+            <table className="w-full">
+              <thead className="border-b border-gray-100">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Reference</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Amount</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Customer</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Created</th>
-                  <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Actions</th>
+                  <th className={thClass}>Transaction</th>
+                  <th className={thClass}>Amount</th>
+                  <th className={`${thClass} hidden lg:table-cell`}>Customer</th>
+                  <th className={thClass}>Status</th>
+                  <th className={`${thClass} hidden md:table-cell`}>Created</th>
+                  <th className="px-4 sm:px-5 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-50">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td className="px-6 py-4"><div className="h-5 w-36 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-24 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-28 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded-full" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-28 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-16 bg-gray-100 rounded ml-auto" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-4 w-36 bg-gray-100" /><div className="mt-2 h-3 w-20 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-4 w-20 bg-gray-100" /><div className="mt-2 h-3 w-14 bg-gray-100" /></td>
+                    <td className="hidden lg:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-28 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-3 w-16 bg-gray-100" /></td>
+                    <td className="hidden md:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-28 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="ml-auto h-4 w-24 bg-gray-100" /></td>
                   </tr>
                 ))}
               </tbody>
@@ -179,108 +195,159 @@ export default function MerchantInvoicesPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px]">
-              <thead className="bg-gray-50 border-b border-gray-100">
+            <table className="w-full">
+              <thead className="border-b border-gray-100">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Reference</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Amount</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Customer</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Created</th>
-                  <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Actions</th>
+                  <th className={thClass}>Transaction</th>
+                  <th className={thClass}>Amount</th>
+                  <th className={`${thClass} hidden lg:table-cell`}>Customer</th>
+                  <th className={thClass}>Status</th>
+                  <th className={`${thClass} hidden md:table-cell`}>Created</th>
+                  <th className="px-4 sm:px-5 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredInvoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <code className="font-mono text-sm text-gray-900 bg-gray-50 px-2 py-1 rounded">{inv.reference}</code>
-                        <button
-                          onClick={() => copyAddress(inv.reference)}
-                          className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-black"
-                          title="Copy reference"
-                        >
-                          <Copy size={14} strokeWidth={2} />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="space-y-1">
-                        {inv.paymentMethod === 'ngn' ? (
-                          <>
-                            <span className="font-medium text-black tabular-nums whitespace-nowrap">{formatNaira(inv.amount)}</span>
-                            <span className="text-sm text-gray-500 tabular-nums whitespace-nowrap">Bank transfer</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="font-medium text-black tabular-nums whitespace-nowrap">{formatUsdc(inv.amount)}</span>
-                            <span className="text-sm text-gray-500 tabular-nums whitespace-nowrap">{formatNaira(inv.nairaValue)}</span>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">{inv.customerName || inv.customerEmail || 'Anonymous'}</p>
+              <tbody className="divide-y divide-gray-50">
+                {filteredInvoices.map((inv) => {
+                  const status = getStatusMeta(inv.status)
+                  const isNgn = inv.paymentMethod === 'ngn'
+                  const copyValue = isNgn ? inv.vaAccountNumber : inv.address
+                  return (
+                    <tr key={inv.id} className="group transition-colors hover:bg-gray-50/70">
+                      <td className="px-4 sm:px-5 py-4">
+                        <p className="font-mono text-[13px] text-gray-900 whitespace-nowrap">{inv.reference}</p>
+                        <p className="mt-0.5 text-[11px] text-gray-400">
+                          Invoice · {isNgn ? 'Bank transfer' : 'USDC'}
+                        </p>
+                      </td>
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <p className="text-sm font-medium text-gray-900 tabular-nums">
+                          {formatNaira(inv.nairaValue ?? inv.amount)}
+                        </p>
+                        <p className="mt-0.5 text-xs text-gray-400 tabular-nums">
+                          {isNgn ? 'Bank transfer' : formatUsdc(inv.usdValue ?? inv.amount)}
+                        </p>
+                      </td>
+                      <td className="hidden lg:table-cell px-4 sm:px-5 py-4">
+                        <p className="max-w-[220px] truncate text-sm text-gray-700">
+                          {inv.customerName || inv.customerEmail || '—'}
+                        </p>
                         {inv.customerEmail && inv.customerName && (
-                          <p className="text-xs text-gray-400">{inv.customerEmail}</p>
+                          <p className="mt-0.5 max-w-[220px] truncate text-xs text-gray-400">{inv.customerEmail}</p>
                         )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">{getStatusBadge(inv.status)}</td>
-                    <td className="px-6 py-4 text-sm text-gray-500">{formatDate(inv.createdAt)}</td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {inv.status === 'pending' && inv.address && (
-                          <>
+                      </td>
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                          <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                          {status.label}
+                        </span>
+                      </td>
+                      <td className="hidden md:table-cell px-4 sm:px-5 py-4 text-sm text-gray-500 whitespace-nowrap">
+                        {formatDate(inv.createdAt)}
+                      </td>
+                      <td className="px-4 sm:px-5 py-4">
+                        <div className="flex items-center justify-end gap-0.5">
+                          {inv.status === 'pending' && copyValue && (
                             <button
-                              onClick={() => copyAddress(inv.address!)}
-                              className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                              title="Copy deposit address"
+                              onClick={() => copyAddress(copyValue)}
+                              className="hidden h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:flex"
+                              title={isNgn ? 'Copy account number' : 'Copy wallet address'}
                             >
-                              <Copy size={16} strokeWidth={2} />
+                              <Copy size={15} strokeWidth={2} />
                             </button>
-                            <button
-                              className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                              title="Show QR code"
-                            >
-                              <QrCode size={16} strokeWidth={2} />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          onClick={() => copyInvoiceLink(inv)}
-                          className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                          title="Copy invoice page link"
-                        >
-                          {copiedRef === inv.reference ? <Check size={16} strokeWidth={2} className="text-green-600" /> : <Link2 size={16} strokeWidth={2} />}
-                        </button>
-                        <a
-                          href={invoiceUrl(inv)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                          title="Open invoice page"
-                        >
-                          <ExternalLink size={16} strokeWidth={2} />
-                        </a>
-                        <Link
-                          to={`/merchant/invoices/${inv.id}`}
-                          className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                          title="View details"
-                        >
-                          <ChevronRight size={16} strokeWidth={2} />
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          )}
+                          <button
+                            onClick={() => copyInvoiceLink(inv)}
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900"
+                            title="Copy invoice page link"
+                          >
+                            {copiedRef === inv.reference ? (
+                              <Check size={15} strokeWidth={2} className="text-green-600" />
+                            ) : (
+                              <Link2 size={15} strokeWidth={2} />
+                            )}
+                          </button>
+                          <a
+                            href={invoiceUrl(inv)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900"
+                            title="Open invoice page"
+                          >
+                            <ExternalLink size={15} strokeWidth={2} />
+                          </a>
+                          <Link
+                            to={`/merchant/invoices/${inv.id}`}
+                            className="flex h-8 w-8 items-center justify-center text-gray-300 transition-colors group-hover:text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                            title="View details"
+                          >
+                            <ChevronRight size={16} strokeWidth={2} />
+                          </Link>
+                          <button
+                            onClick={() => {
+                              setActionError(null)
+                              setDeleteTarget(inv)
+                            }}
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title="Delete invoice"
+                            aria-label={`Delete invoice ${inv.reference}`}
+                          >
+                            <Trash2 size={15} strokeWidth={2} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => { if (!deleting) setDeleteTarget(null) }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+                <Trash2 size={18} strokeWidth={2} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-base font-semibold text-black">Delete invoice?</p>
+                <p className="mt-1 text-sm text-gray-500">
+                  This permanently removes{' '}
+                  <code className="font-mono text-xs text-gray-700">{deleteTarget.reference}</code>. Its payment page link will stop working.
+                </p>
+              </div>
+            </div>
+            {actionError && (
+              <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{actionError}</p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="h-10 rounded-xl border border-gray-200 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                disabled={deleting}
+                className="h-10 rounded-xl bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} strokeWidth={2} />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

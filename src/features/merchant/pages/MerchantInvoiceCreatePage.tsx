@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { usePrivy } from '@privy-io/react-auth'
-import { Loader2, CheckCircle, Copy, Check, QrCode, AlertCircle, ArrowLeft, Info } from 'lucide-react'
+import { Loader2, CheckCircle, Copy, Check, AlertCircle, ArrowLeft } from 'lucide-react'
 import { useAuth } from '../../../contexts/AuthContext'
 import { mapPrivyUser } from '../../../lib/privy.tsx'
 import { merchantApi } from '../services/merchantApi'
@@ -22,7 +22,7 @@ function formatUsdc(amount: number): string {
 }
 
 export default function MerchantInvoiceCreatePage() {
-  const { account } = useAuth()
+  const { account, refetchProfile } = useAuth()
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
 
@@ -74,6 +74,7 @@ export default function MerchantInvoiceCreatePage() {
         walletAddress: privyUser?.walletAddress || undefined,
       })
       setCreatedInvoice(res.invoice)
+      refetchProfile().catch(() => {})
     } catch (e: any) {
       setError(e?.message || 'We couldn’t create the invoice. Please try again.')
     } finally {
@@ -89,177 +90,79 @@ export default function MerchantInvoiceCreatePage() {
 
   if (createdInvoice) {
     const isNgn = createdInvoice.paymentMethod === 'ngn'
-    const networkName = createdInvoice.network === 'solana' ? 'Solana' : createdInvoice.network
-    const instructions = isNgn
-      ? [
-          `Please pay ${formatNaira(createdInvoice.nairaValue)} by bank transfer:`,
-          `Bank: ${createdInvoice.vaBankName || 'Your bank'}`,
-          `Account number: ${createdInvoice.vaAccountNumber}`,
-          `Amount: ${formatNaira(createdInvoice.nairaValue)} (send the exact amount)`,
-          `Reference: ${createdInvoice.reference}`,
-        ].join('\n')
-      : [
-          `Please pay ${formatNaira(createdInvoice.nairaValue)} (about ${formatUsdc(createdInvoice.amount)})`,
-          `Send USDC on the ${networkName} network to this address:`,
-          createdInvoice.address,
-          `Reference: ${createdInvoice.reference}`,
-        ].join('\n')
+    const pageUrl = `${window.location.origin}/invoice/${createdInvoice.reference}`
 
     return (
-      <div className="px-4 md:px-6 py-6">
-        <div className="max-w-2xl mx-auto">
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-4">
-              <CheckCircle size={32} strokeWidth={2} className="text-green-600" />
+      <div className="px-4 md:px-6 py-10">
+        <div className="max-w-xl mx-auto">
+          <div className="text-center mb-6">
+            <div className="w-12 h-12 bg-green-50 flex items-center justify-center mx-auto mb-3">
+              <CheckCircle size={24} strokeWidth={2} className="text-green-700" />
             </div>
-            <h1 className="text-3xl font-bold text-black mb-2">Invoice ready</h1>
-            <p className="text-gray-500">Send the payment details below to your customer.</p>
+            <h1 className="text-2xl font-semibold text-black">Invoice ready</h1>
+            <p className="text-sm text-gray-500 mt-1">Share this link with your customer to pay.</p>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 space-y-6">
-            {/* Amount */}
-            <div className="p-4 rounded-xl bg-gray-50 border border-gray-100 text-center">
-              <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Customer pays</p>
-              <p className="text-3xl font-bold text-black">{formatNaira(createdInvoice.nairaValue)}</p>
-              <p className="text-gray-500 mt-1">{isNgn ? 'Bank transfer (naira)' : `≈ ${formatUsdc(createdInvoice.amount)}`}</p>
-            </div>
-
-            {/* What to tell the customer */}
-            <div>
-              <p className="text-sm font-medium text-gray-700 mb-2">Message to send your customer</p>
-              <pre className="whitespace-pre-wrap break-words text-sm text-gray-800 bg-gray-50 border border-gray-100 rounded-xl p-4 font-sans">
-                {instructions}
-              </pre>
-              <button
-                onClick={() => copyText('instructions', instructions)}
-                className="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white text-sm font-medium hover:bg-green-700 transition-colors"
-              >
-                {copiedKey === 'instructions' ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={2} />}
-                {copiedKey === 'instructions' ? 'Copied' : 'Copy message'}
-              </button>
-            </div>
-
-            {/* Payment details */}
-            {isNgn ? (
-              <div>
-                <p className="text-sm font-medium text-gray-700 mb-2">Bank transfer details</p>
-                <div className="space-y-3 p-4 rounded-xl bg-gray-50 border border-gray-100">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm text-gray-500">Bank</span>
-                    <span className="text-sm font-medium text-gray-900">{createdInvoice.vaBankName || '—'}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm text-gray-500">Account number</span>
-                    <span className="flex items-center gap-2">
-                      <code className="font-mono text-sm font-semibold text-gray-900">{createdInvoice.vaAccountNumber}</code>
-                      <button
-                        onClick={() => copyText('account', createdInvoice.vaAccountNumber || '')}
-                        className="w-8 h-8 shrink-0 rounded-lg bg-green-600 text-white hover:bg-green-700 flex items-center justify-center"
-                        title="Copy account number"
-                      >
-                        {copiedKey === 'account' ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
-                      </button>
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-gray-500 mt-2 flex items-start gap-1.5">
-                  <Info size={14} strokeWidth={2} className="shrink-0 mt-0.5 text-gray-400" />
-                  <span>This is your existing Zero naira account — no new account was created. Ask your customer to send <strong>exactly {formatNaira(createdInvoice.nairaValue)}</strong>: we match the transfer to this invoice automatically as soon as it lands.</span>
-                </p>
-              </div>
-            ) : (
-            <div>
-              <p className="text-sm font-medium text-gray-700 mb-2">Payment address</p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 font-mono text-sm text-gray-900 bg-gray-50 px-3 py-2.5 rounded-lg border border-gray-200 break-all">
-                  {createdInvoice.address}
-                </code>
-                <button
-                  onClick={() => copyText('address', createdInvoice.address!)}
-                  className="w-10 h-10 shrink-0 rounded-lg bg-green-600 text-white hover:bg-green-700 flex items-center justify-center"
-                  title="Copy payment address"
-                >
-                  {copiedKey === 'address' ? <Check size={18} strokeWidth={2} /> : <Copy size={18} strokeWidth={2} />}
-                </button>
-              </div>
-              <p className="text-xs text-gray-500 mt-2 flex items-start gap-1.5">
-                <Info size={14} strokeWidth={2} className="shrink-0 mt-0.5 text-gray-400" />
-                <span>Your customer pays with <strong>USDC</strong> (a digital dollar) on the <strong>{networkName}</strong> network. Once payment arrives, the ₦{Number(createdInvoice.nairaValue).toLocaleString()} will show in your balance.</span>
+          <div className="border border-gray-200 bg-white p-6 space-y-5">
+            <div className="text-center">
+              <p className="text-xs font-medium text-gray-400 uppercase tracking-wider">Customer pays</p>
+              <p className="mt-1.5 text-3xl font-semibold tracking-tight text-black tabular-nums">
+                {formatNaira(createdInvoice.nairaValue)}
+              </p>
+              <p className="mt-1 text-sm text-gray-500">
+                {isNgn ? 'Bank transfer' : `≈ ${formatUsdc(createdInvoice.usdValue ?? createdInvoice.amount)} on Solana`}
               </p>
             </div>
-            )}
 
-            {/* QR Code placeholder (USDC only) */}
-            {!isNgn && (
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-40 h-40 rounded-xl border border-gray-200 bg-white flex items-center justify-center">
-                <QrCode size={48} strokeWidth={1.5} className="text-gray-300" />
-              </div>
-              <p className="text-sm text-gray-500">Customers can scan this code to pay</p>
-            </div>
-            )}
-
-            {/* Reference + customer */}
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl bg-gray-50 border border-gray-100">
-                <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Reference</p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 font-mono text-sm text-gray-900 truncate">{createdInvoice.reference}</code>
-                  <button
-                    onClick={() => copyText('reference', createdInvoice.reference)}
-                    className="w-8 h-8 shrink-0 rounded-lg hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-black"
-                    title="Copy reference"
-                  >
-                    {copiedKey === 'reference' ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
-                  </button>
-                </div>
-              </div>
-              {(createdInvoice.customerName || createdInvoice.customerEmail) && (
-                <div className="p-4 rounded-xl bg-gray-50 border border-gray-100">
-                  <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Customer</p>
-                  {createdInvoice.customerName && (
-                    <p className="text-sm font-medium text-gray-900">{createdInvoice.customerName}</p>
-                  )}
-                  {createdInvoice.customerEmail && (
-                    <p className="text-sm text-gray-500">{createdInvoice.customerEmail}</p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Shareable invoice page */}
-            <div>
-              <p className="text-sm font-medium text-gray-700 mb-2">Invoice page link — send this to your customer</p>
+            <div className="border-t border-gray-100 pt-5">
+              <p className="text-sm font-medium text-gray-600 mb-2">Payment link</p>
               <div className="flex items-center gap-2">
-                <code className="flex-1 font-mono text-sm text-gray-900 bg-gray-50 px-3 py-2.5 rounded-lg border border-gray-200 truncate">
-                  {`${window.location.origin}/invoice/${createdInvoice.reference}`}
+                <code className="flex-1 truncate border border-gray-200 bg-gray-50 px-3 py-2.5 font-mono text-xs text-gray-700">
+                  {pageUrl}
                 </code>
                 <button
-                  onClick={() => copyText('page-link', `${window.location.origin}/invoice/${createdInvoice.reference}`)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white text-sm font-medium hover:bg-green-700 shrink-0"
+                  onClick={() => copyText('page-link', pageUrl)}
+                  className="inline-flex shrink-0 items-center gap-2 bg-green-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-green-900"
                 >
-                  {copiedKey === 'page-link' ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={2} />}
-                  {copiedKey === 'page-link' ? 'Copied' : 'Copy link'}
+                  {copiedKey === 'page-link' ? <Check size={15} strokeWidth={2} /> : <Copy size={15} strokeWidth={2} />}
+                  {copiedKey === 'page-link' ? 'Copied' : 'Copy'}
                 </button>
               </div>
-              <p className="text-xs text-gray-400 mt-2">Your customer sees the amount, payment details, and live status (Pending → Paid) on this page.</p>
+              <div className="mt-3">
+                <a
+                  href={pageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-green-800 hover:underline"
+                >
+                  Open invoice page ↗
+                </a>
+              </div>
             </div>
 
-            {/* Actions */}
-            <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-gray-100">
-              <Link
-                to="/merchant/invoices"
-                className="flex-1 py-3 rounded-lg bg-green-600 text-white font-medium text-center hover:bg-green-700 transition-colors"
-              >
-                View all invoices
-              </Link>
-              <Link
-                to="/merchant/invoices/new"
-                className="flex-1 py-3 rounded-lg border border-gray-200 text-black font-medium text-center hover:bg-gray-50 transition-colors"
-              >
-                Create another
-              </Link>
+            <div className="border-t border-gray-100 pt-4 flex items-center justify-between gap-4 text-xs text-gray-500">
+              <span className="truncate">
+                Ref <span className="font-mono text-gray-700">{createdInvoice.reference}</span>
+              </span>
+              {(createdInvoice.customerName || createdInvoice.customerEmail) && (
+                <span className="truncate">{createdInvoice.customerName || createdInvoice.customerEmail}</span>
+              )}
             </div>
+          </div>
+
+          <div className="flex gap-3 mt-5">
+            <Link
+              to="/merchant/invoices"
+              className="flex-1 py-2.5 bg-green-800 text-white text-sm font-medium text-center hover:bg-green-900 transition-colors"
+            >
+              View all invoices
+            </Link>
+            <Link
+              to="/merchant/invoices/new"
+              className="flex-1 py-2.5 border border-gray-200 text-black text-sm font-medium text-center hover:bg-gray-50 transition-colors"
+            >
+              Create another
+            </Link>
           </div>
         </div>
       </div>
@@ -275,7 +178,8 @@ export default function MerchantInvoiceCreatePage() {
             Back to invoices
           </Link>
           <h1 className="text-3xl font-bold text-black mb-2">Create invoice</h1>
-          <p className="text-gray-500">Charge a customer in naira. They pay with USDC or by bank transfer, and the money lands in your Zero balance.</p>
+          <p className="text-gray-500">Charge a customer in naira. They pay with USDC on Solana via Solana Pay or by bank transfer, and the money lands in your Zero balance.</p>
+          <p className="text-xs text-gray-400 mt-2">Free plan: up to 20 invoices per account. Delete an invoice to free a slot.</p>
         </div>
 
         {/* How it works */}
@@ -304,8 +208,8 @@ export default function MerchantInvoiceCreatePage() {
                   paymentMethod === 'usdc' ? 'border-green-600 bg-green-50' : 'border-gray-200 hover:border-gray-300'
                 }`}
               >
-                <span className="block text-sm font-semibold text-black">USDC (crypto)</span>
-                <span className="block text-xs text-gray-500 mt-1">Customer sends digital dollars to a payment address</span>
+                <span className="block text-sm font-semibold text-black">USDC (Solana Pay)</span>
+                <span className="block text-xs text-gray-500 mt-1">Customer pays digital dollars on Solana straight to your wallet</span>
               </button>
               <button
                 type="button"
@@ -315,7 +219,7 @@ export default function MerchantInvoiceCreatePage() {
                 }`}
               >
                 <span className="block text-sm font-semibold text-black">Naira (bank transfer)</span>
-                <span className="block text-xs text-gray-500 mt-1">Customer transfers to your existing Zero naira account</span>
+                <span className="block text-xs text-gray-500 mt-1">A dedicated bank account number is created for this invoice</span>
               </button>
             </div>
           </div>
@@ -362,8 +266,8 @@ export default function MerchantInvoiceCreatePage() {
             )}
             {hasAmount && paymentMethod === 'ngn' && (
               <div className="mt-3 p-3 rounded-lg bg-green-50 border border-green-100 text-sm text-green-800">
-                Your customer will transfer <strong>{formatNaira(parsedAmount)}</strong> to your Zero naira account.
-                Send the <strong>exact amount</strong> — we match the transfer to this invoice automatically when it lands.
+                Your customer will transfer <strong>{formatNaira(parsedAmount)}</strong> to a dedicated account number created for this invoice.
+                Send the <strong>exact amount</strong> — deposits to that account settle this invoice only.
               </div>
             )}
           </div>

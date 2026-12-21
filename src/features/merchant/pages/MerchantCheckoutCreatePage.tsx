@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { usePrivy } from '@privy-io/react-auth'
 import { Loader2, Check, Copy, CreditCard, ExternalLink, AlertCircle, ArrowLeft } from 'lucide-react'
 import { useAuth } from '../../../contexts/AuthContext'
+import { mapPrivyUser } from '../../../lib/privy.tsx'
 import { merchantApi } from '../services/merchantApi'
 import type { Checkout } from '../types'
 
@@ -9,15 +11,16 @@ function formatNaira(amount: number): string {
   return `₦${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
 }
 
-// Flipeet's hosted page converts the naira amount to USDC at the live rate.
-// Amounts below ~$1 (₦1,500) round down and display as "0 USDC" on their
-// page — block them here instead of letting the customer hit a broken page.
+// Customer pays USDC on Solana via Solana Pay; amounts below ~$1 (₦1,500)
+// round down to 0 USDC so block them here.
 const MIN_NGN = 1500
 const NGN_PER_USDC_APPROX = 1500
 const QUICK_AMOUNTS = [1000, 5000, 10000, 50000]
 
 export default function MerchantCheckoutCreatePage() {
-  const { account } = useAuth()
+  const { account, refetchProfile } = useAuth()
+  const { user: realPrivyUser } = usePrivy()
+  const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
 
   const [amount, setAmount] = useState('')
   const [email, setEmail] = useState('')
@@ -29,7 +32,7 @@ export default function MerchantCheckoutCreatePage() {
 
   const parsedAmount = Number(amount.replace(/,/g, ''))
   const belowMinimum = parsedAmount > 0 && parsedAmount < MIN_NGN
-  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const emailValid = !email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   const isValid = parsedAmount >= MIN_NGN && emailValid
 
   const copyText = async (key: string, text: string) => {
@@ -47,11 +50,11 @@ export default function MerchantCheckoutCreatePage() {
       return
     }
     if (belowMinimum) {
-      setError(`Minimum amount is about ${formatNaira(MIN_NGN)} (≈ $1). Smaller amounts show as “0 USDC” on the payment page.`)
+      setError(`Minimum amount is ${formatNaira(MIN_NGN)} (≈ $1).`)
       return
     }
     if (!emailValid) {
-      setError('Please enter a valid customer email.')
+      setError('That email doesn’t look right — please check it or leave it blank.')
       return
     }
 
@@ -60,10 +63,12 @@ export default function MerchantCheckoutCreatePage() {
       const res = await merchantApi.createCheckout(account.token, {
         amount: parsedAmount,
         currency: 'NGN',
-        email: email.trim(),
+        email: email.trim() || undefined,
         memo: memo.trim() || `Payment to ${account.merchantProfile?.businessName || 'Merchant'}`,
+        walletAddress: privyUser?.walletAddress || account.walletAddress || undefined,
       })
       setCreatedCheckout(res.checkout)
+      refetchProfile().catch(() => {})
     } catch (e: any) {
       setError(e?.message || 'We couldn’t create the checkout. Please try again.')
     } finally {
@@ -72,9 +77,12 @@ export default function MerchantCheckoutCreatePage() {
   }
 
   if (createdCheckout) {
-    const usdcApprox = createdCheckout.usdValue
-      ? Number(createdCheckout.usdValue)
-      : Number(createdCheckout.amount) / NGN_PER_USDC_APPROX
+    const usdcApprox = createdCheckout.amountUsdc
+      ? Number(createdCheckout.amountUsdc)
+      : createdCheckout.usdValue
+        ? Number(createdCheckout.usdValue)
+        : Number(createdCheckout.amount) / NGN_PER_USDC_APPROX
+    const checkoutLink = `${window.location.origin}/checkout/${createdCheckout.reference}`
 
     return (
       <div className="px-4 md:px-6 py-6">
@@ -84,24 +92,24 @@ export default function MerchantCheckoutCreatePage() {
               <CreditCard size={32} strokeWidth={2} className="text-green-600" />
             </div>
             <h1 className="text-3xl font-bold text-black mb-2">Checkout ready</h1>
-            <p className="text-gray-500">Send this link to your customer to pay.</p>
+            <p className="text-gray-500">Send this link to your customer to pay with USDC on Solana.</p>
           </div>
 
           <div className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 space-y-6">
             <div className="p-4 rounded-xl bg-gray-50 border border-gray-100 text-center">
               <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Customer pays</p>
               <p className="text-3xl font-bold text-black">{formatNaira(createdCheckout.amount)}</p>
-              <p className="text-gray-500 mt-1">≈ ${usdcApprox.toFixed(2)} USDC</p>
+              <p className="text-gray-500 mt-1">${usdcApprox.toFixed(2)} USDC · Solana Pay</p>
             </div>
 
             <div>
               <p className="text-sm font-medium text-gray-700 mb-2">Payment link</p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 font-mono text-sm text-gray-900 bg-gray-50 px-3 py-2.5 rounded-lg border border-gray-200 truncate">
-                  {createdCheckout.checkoutUrl}
+                  {checkoutLink}
                 </code>
                 <button
-                  onClick={() => copyText('link', createdCheckout.checkoutUrl!)}
+                  onClick={() => copyText('link', checkoutLink)}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white text-sm font-medium hover:bg-green-700 shrink-0"
                 >
                   {copiedKey === 'link' ? <Check size={16} strokeWidth={2} /> : <Copy size={16} strokeWidth={2} />}
@@ -109,7 +117,7 @@ export default function MerchantCheckoutCreatePage() {
                 </button>
               </div>
               <a
-                href={createdCheckout.checkoutUrl}
+                href={`/checkout/${createdCheckout.reference}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-sm text-green-600 hover:underline mt-3"
@@ -125,7 +133,7 @@ export default function MerchantCheckoutCreatePage() {
               </div>
               <div className="p-4 rounded-xl bg-gray-50 border border-gray-100">
                 <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Customer</p>
-                <p className="text-sm font-medium text-gray-900">{createdCheckout.customerEmail}</p>
+                <p className="text-sm font-medium text-gray-900">{createdCheckout.customerEmail || '—'}</p>
                 {createdCheckout.memo && <p className="text-sm text-gray-500">{createdCheckout.memo}</p>}
               </div>
             </div>
@@ -159,14 +167,14 @@ export default function MerchantCheckoutCreatePage() {
             Back to checkouts
           </Link>
           <h1 className="text-3xl font-bold text-black mb-2">Create checkout</h1>
-          <p className="text-gray-500">Share a payment link. Your customer pays by card or crypto on a secure page, and the money lands in your balance.</p>
+          <p className="text-gray-500">Share a Solana Pay link. Your customer pays USDC on Solana straight to your wallet.</p>
         </div>
 
         <div className="grid grid-cols-3 gap-3 mb-6 text-center">
           {[
             { title: '1. Enter amount', text: 'In naira (₦)' },
             { title: '2. Share link', text: 'Send to customer' },
-            { title: '3. Get paid', text: 'Money hits your balance' },
+            { title: '3. Get paid', text: 'USDC lands in your wallet' },
           ].map((step) => (
             <div key={step.title} className="bg-white border border-gray-200 rounded-xl px-3 py-4">
               <p className="text-sm font-semibold text-black">{step.title}</p>
@@ -211,7 +219,7 @@ export default function MerchantCheckoutCreatePage() {
             </div>
             {belowMinimum ? (
               <p className="text-xs text-red-600 mt-2">
-                Minimum is about {formatNaira(MIN_NGN)} (≈ $1). Smaller amounts show as “0 USDC” on the payment page.
+                Minimum is {formatNaira(MIN_NGN)} (≈ $1).
               </p>
             ) : parsedAmount > 0 ? (
               <div className="mt-3 p-3 rounded-lg bg-green-50 border border-green-100 text-sm text-green-800">
@@ -237,7 +245,7 @@ export default function MerchantCheckoutCreatePage() {
 
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
-              Customer email <span className="text-red-500">*</span>
+              Customer email <span className="text-gray-400 font-normal">(optional)</span>
             </label>
             <input
               id="email"
@@ -254,7 +262,7 @@ export default function MerchantCheckoutCreatePage() {
             {email && !emailValid ? (
               <p className="text-xs text-red-600 mt-1">That email doesn’t look right — please check it.</p>
             ) : (
-              <p className="text-xs text-gray-400 mt-1">We’ll use it to send the customer their payment receipt.</p>
+              <p className="text-xs text-gray-400 mt-1">We’ll attach it to this checkout for your records.</p>
             )}
           </div>
 

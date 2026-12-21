@@ -16,6 +16,7 @@ import SettingsPage from './pages/SettingsPage'
 import PayoutPage from './features/payout/PayoutPage'
 import PaymentSuccessPage from './pages/PaymentSuccessPage'
 import PublicInvoicePage from './pages/PublicInvoicePage'
+import PublicCheckoutPage from './pages/PublicCheckoutPage'
 import MerchantOnboardingPage from './features/merchant/pages/MerchantOnboardingPage'
 import MerchantDashboardPage from './features/merchant/pages/MerchantDashboardPage'
 import MerchantInvoicesPage from './features/merchant/pages/MerchantInvoicesPage'
@@ -129,6 +130,7 @@ export default function App() {
             <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
             <Route path="/payment/success" element={<PaymentSuccessPage />} />
             <Route path="/invoice/:reference" element={<PublicInvoicePage />} />
+            <Route path="/checkout/:reference" element={<PublicCheckoutPage />} />
             <Route
               element={
                 <ProtectedRoute>

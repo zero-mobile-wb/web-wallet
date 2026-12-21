@@ -4,13 +4,11 @@ import {
   Plus,
   Search,
   Copy,
-  CheckCircle,
-  Clock,
-  XCircle,
-  AlertCircle,
   ChevronRight,
   CreditCard,
   ExternalLink,
+  Trash2,
+  Loader2,
 } from 'lucide-react'
 import { useAuth } from '../../../contexts/AuthContext'
 import { merchantApi } from '../services/merchantApi'
@@ -30,20 +28,18 @@ function formatDate(dateStr: string): string {
   })
 }
 
-function getStatusBadge(status: string) {
-  const configs: Record<string, { icon: React.ReactNode; label: string; className: string }> = {
-    completed: { icon: <CheckCircle size={12} strokeWidth={2} />, label: 'Completed', className: 'bg-green-100 text-green-700' },
-    pending: { icon: <Clock size={12} strokeWidth={2} className="animate-spin" />, label: 'Pending', className: 'bg-yellow-100 text-yellow-700' },
-    failed: { icon: <XCircle size={12} strokeWidth={2} />, label: 'Failed', className: 'bg-red-100 text-red-700' },
-    expired: { icon: <AlertCircle size={12} strokeWidth={2} />, label: 'Expired', className: 'bg-gray-100 text-gray-700' },
+function getStatusMeta(status: string): { label: string; text: string; dot: string } {
+  switch (status) {
+    case 'completed': return { label: 'Completed', text: 'text-green-700', dot: 'bg-green-600' }
+    case 'pending': return { label: 'Pending', text: 'text-amber-700', dot: 'bg-amber-500' }
+    case 'failed': return { label: 'Failed', text: 'text-red-600', dot: 'bg-red-500' }
+    case 'expired': return { label: 'Expired', text: 'text-gray-500', dot: 'bg-gray-300' }
+    default: return {
+      label: status ? status.charAt(0).toUpperCase() + status.slice(1) : '—',
+      text: 'text-gray-500',
+      dot: 'bg-gray-300',
+    }
   }
-  const cfg = configs[status] || configs.pending
-  return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${cfg.className}`}>
-      {cfg.icon}
-      {cfg.label}
-    </span>
-  )
 }
 
 export default function MerchantCheckoutsPage() {
@@ -52,6 +48,24 @@ export default function MerchantCheckoutsPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'completed' | 'failed'>('all')
+  const [deleteTarget, setDeleteTarget] = useState<Checkout | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const confirmDelete = async () => {
+    if (!account?.token || !deleteTarget) return
+    setDeleting(true)
+    setActionError(null)
+    try {
+      await merchantApi.deleteCheckout(account.token, deleteTarget.id)
+      setCheckouts((prev) => prev.filter((c) => c.id !== deleteTarget.id))
+      setDeleteTarget(null)
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to delete checkout')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const loadCheckouts = async () => {
     if (!account?.token) return
@@ -80,13 +94,15 @@ export default function MerchantCheckoutsPage() {
     await navigator.clipboard.writeText(url)
   }
 
+  const thClass = 'px-4 sm:px-5 py-3 text-left text-[11px] font-medium text-gray-400 uppercase tracking-wider whitespace-nowrap'
+
   return (
     <div className="space-y-6 px-4 md:px-6 py-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-black">Checkouts</h1>
-          <p className="text-gray-500 mt-1">Hosted payment pages - customers pay via card, bank transfer, or crypto</p>
+          <p className="text-gray-500 mt-1">Solana Pay checkouts — customers pay USDC on Solana straight to your wallet</p>
         </div>
         <Link
           to="/merchant/checkouts/new"
@@ -125,26 +141,26 @@ export default function MerchantCheckoutsPage() {
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
           <div className="overflow-x-auto" aria-busy="true" aria-label="Loading checkouts">
-            <table className="w-full min-w-[760px]">
-              <thead className="bg-gray-50 border-b border-gray-100">
+            <table className="w-full">
+              <thead className="border-b border-gray-100">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Reference</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Amount</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Customer</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Created</th>
-                  <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Actions</th>
+                  <th className={thClass}>Transaction</th>
+                  <th className={thClass}>Amount</th>
+                  <th className={`${thClass} hidden lg:table-cell`}>Customer</th>
+                  <th className={thClass}>Status</th>
+                  <th className={`${thClass} hidden md:table-cell`}>Created</th>
+                  <th className="px-4 sm:px-5 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-50">
                 {Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    <td className="px-6 py-4"><div className="h-5 w-36 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-24 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-28 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-5 w-20 bg-gray-100 rounded-full" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-28 bg-gray-100 rounded" /></td>
-                    <td className="px-6 py-4"><div className="h-4 w-16 bg-gray-100 rounded ml-auto" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-4 w-36 bg-gray-100" /><div className="mt-2 h-3 w-16 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-4 w-20 bg-gray-100" /><div className="mt-2 h-3 w-14 bg-gray-100" /></td>
+                    <td className="hidden lg:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-28 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="h-3 w-16 bg-gray-100" /></td>
+                    <td className="hidden md:table-cell px-4 sm:px-5 py-4"><div className="h-4 w-28 bg-gray-100" /></td>
+                    <td className="px-4 sm:px-5 py-4"><div className="ml-auto h-4 w-24 bg-gray-100" /></td>
                   </tr>
                 ))}
               </tbody>
@@ -165,83 +181,139 @@ export default function MerchantCheckoutsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px]">
-              <thead className="bg-gray-50 border-b border-gray-100">
+            <table className="w-full">
+              <thead className="border-b border-gray-100">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Reference</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Amount</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Customer</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Created</th>
-                  <th className="px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap">Actions</th>
+                  <th className={thClass}>Transaction</th>
+                  <th className={thClass}>Amount</th>
+                  <th className={`${thClass} hidden lg:table-cell`}>Customer</th>
+                  <th className={thClass}>Status</th>
+                  <th className={`${thClass} hidden md:table-cell`}>Created</th>
+                  <th className="px-4 sm:px-5 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {filteredCheckouts.map((chk) => (
-                  <tr key={chk.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <code className="font-mono text-sm text-gray-900 bg-gray-50 px-2 py-1 rounded">{chk.reference}</code>
-                        <button
-                          onClick={() => copyUrl(chk.reference)}
-                          className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400 hover:text-black"
-                          title="Copy reference"
-                        >
-                          <Copy size={14} strokeWidth={2} />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="font-medium text-black tabular-nums whitespace-nowrap">{formatNaira(chk.amount)}</span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">{chk.customerName || chk.customerEmail || 'Anonymous'}</p>
+              <tbody className="divide-y divide-gray-50">
+                {filteredCheckouts.map((chk) => {
+                  const checkoutLink = `${window.location.origin}/checkout/${chk.reference}`
+                  const status = getStatusMeta(chk.status)
+                  return (
+                    <tr key={chk.id} className="group transition-colors hover:bg-gray-50/70">
+                      <td className="px-4 sm:px-5 py-4">
+                        <p className="font-mono text-[13px] text-gray-900 whitespace-nowrap">{chk.reference}</p>
+                        <p className="mt-0.5 text-[11px] text-gray-400">Checkout</p>
+                      </td>
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <p className="text-sm font-medium text-gray-900 tabular-nums">{formatNaira(chk.amount)}</p>
+                        <p className="mt-0.5 text-xs text-gray-400 tabular-nums">${Number(chk.usdValue || 0).toFixed(2)} USDC</p>
+                      </td>
+                      <td className="hidden lg:table-cell px-4 sm:px-5 py-4">
+                        <p className="max-w-[220px] truncate text-sm text-gray-700">
+                          {chk.customerName || chk.customerEmail || '—'}
+                        </p>
                         {chk.customerEmail && chk.customerName && (
-                          <p className="text-xs text-gray-400">{chk.customerEmail}</p>
+                          <p className="mt-0.5 max-w-[220px] truncate text-xs text-gray-400">{chk.customerEmail}</p>
                         )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">{getStatusBadge(chk.status)}</td>
-                    <td className="px-6 py-4 text-sm text-gray-500">{formatDate(chk.createdAt)}</td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {chk.checkoutUrl && (
-                          <>
-                            <button
-                              onClick={() => copyUrl(chk.checkoutUrl!)}
-                              className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                              title="Copy checkout link"
-                            >
-                              <Copy size={16} strokeWidth={2} />
-                            </button>
-                            <a
-                              href={chk.checkoutUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                              title="Open checkout page"
-                            >
-                              <ExternalLink size={16} strokeWidth={2} />
-                            </a>
-                          </>
-                        )}
-                        <Link
-                          to={`/merchant/checkouts/${chk.id}`}
-                          className="w-9 h-9 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 hover:text-black"
-                          title="View details"
-                        >
-                          <ChevronRight size={16} strokeWidth={2} />
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-4 sm:px-5 py-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                          <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                          {status.label}
+                        </span>
+                      </td>
+                      <td className="hidden md:table-cell px-4 sm:px-5 py-4 text-sm text-gray-500 whitespace-nowrap">
+                        {formatDate(chk.createdAt)}
+                      </td>
+                      <td className="px-4 sm:px-5 py-4">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button
+                            onClick={() => copyUrl(checkoutLink)}
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900"
+                            title="Copy checkout link"
+                          >
+                            <Copy size={15} strokeWidth={2} />
+                          </button>
+                          <a
+                            href={checkoutLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900"
+                            title="Open checkout page"
+                          >
+                            <ExternalLink size={15} strokeWidth={2} />
+                          </a>
+                          <Link
+                            to={`/merchant/checkouts/${chk.id}`}
+                            className="flex h-8 w-8 items-center justify-center text-gray-300 transition-colors group-hover:text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                            title="View details"
+                          >
+                            <ChevronRight size={16} strokeWidth={2} />
+                          </Link>
+                          <button
+                            onClick={() => {
+                              setActionError(null)
+                              setDeleteTarget(chk)
+                            }}
+                            className="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title="Delete checkout"
+                            aria-label={`Delete checkout ${chk.reference}`}
+                          >
+                            <Trash2 size={15} strokeWidth={2} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => { if (!deleting) setDeleteTarget(null) }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+                <Trash2 size={18} strokeWidth={2} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-base font-semibold text-black">Delete checkout?</p>
+                <p className="mt-1 text-sm text-gray-500">
+                  This permanently removes{' '}
+                  <code className="font-mono text-xs text-gray-700">{deleteTarget.reference}</code>. Its payment link will stop working.
+                </p>
+              </div>
+            </div>
+            {actionError && (
+              <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{actionError}</p>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="h-10 rounded-xl border border-gray-200 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                disabled={deleting}
+                className="h-10 rounded-xl bg-red-600 px-4 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} strokeWidth={2} />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
