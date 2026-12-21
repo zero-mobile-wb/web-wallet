@@ -409,7 +409,7 @@ export default function MerchantDashboardPage() {
             View all <ChevronRight size={12} strokeWidth={2} />
           </Link>
         </div>
-        <div className="overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full">
             <thead className="border-b border-gray-100">
               <tr>
@@ -494,6 +494,66 @@ export default function MerchantDashboardPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Mobile list */}
+        <div className="md:hidden divide-y divide-gray-50">
+          {loading ? (
+            Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="px-4 py-4 animate-pulse">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-4 w-32 bg-gray-100" />
+                  <div className="h-3 w-16 bg-gray-100" />
+                </div>
+                <div className="mt-2.5 h-3 w-20 bg-gray-100" />
+                <div className="mt-3 flex items-center justify-between">
+                  <div className="h-4 w-24 bg-gray-100" />
+                  <div className="h-3 w-20 bg-gray-100" />
+                </div>
+              </div>
+            ))
+          ) : recentTransactions.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <FileText size={28} strokeWidth={1.5} className="mx-auto mb-2 text-gray-200" />
+              <p className="text-sm text-gray-500">No transactions yet</p>
+              <p className="mt-0.5 text-xs text-gray-400">Create an invoice or checkout to start</p>
+            </div>
+          ) : (
+            recentTransactions.map((tx) => {
+              const isInvoice = tx.type ? tx.type === 'invoice' : tx.reference.startsWith('inv_')
+              const status = getStatusMeta(tx.status)
+              return (
+                <button
+                  key={tx.id}
+                  onClick={() => navigate(`/merchant/${isInvoice ? 'invoices' : 'checkouts'}/${tx.id}`)}
+                  className="w-full px-4 py-4 text-left transition-colors hover:bg-gray-50/70"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[13px] text-gray-900">{tx.reference}</p>
+                      <p className="mt-0.5 text-[11px] text-gray-400">{isInvoice ? 'Invoice' : 'Checkout'}</p>
+                    </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                      <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                      {status.label}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900 tabular-nums">{formatNaira(tx.nairaValue)}</p>
+                      <p className="mt-0.5 text-xs text-gray-400 tabular-nums">{formatUsdc(tx.usdValue)}</p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[11px] text-gray-400">{formatDate(tx.createdAt)}</p>
+                      {(tx.customerName || tx.customerEmail) && (
+                        <p className="mt-0.5 truncate text-xs text-gray-500">{tx.customerName || tx.customerEmail}</p>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              )
+            })
+          )}
         </div>
       </div>
     </div>

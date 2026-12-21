@@ -91,11 +91,11 @@ export default function MerchantCheckoutCreatePage() {
             <div className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-4">
               <CreditCard size={32} strokeWidth={2} className="text-green-600" />
             </div>
-            <h1 className="text-3xl font-bold text-black mb-2">Checkout ready</h1>
+            <h1 className="text-2xl sm:text-3xl font-semibold text-black mb-2">Checkout ready</h1>
             <p className="text-gray-500">Send this link to your customer to pay with USDC on Solana.</p>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 space-y-6">
+          <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 md:p-8 space-y-6">
             <div className="p-4 rounded-xl bg-gray-50 border border-gray-100 text-center">
               <p className="text-xs text-gray-400 uppercase tracking-wider mb-1">Customer pays</p>
               <p className="text-3xl font-bold text-black">{formatNaira(createdCheckout.amount)}</p>
@@ -105,7 +105,7 @@ export default function MerchantCheckoutCreatePage() {
             <div>
               <p className="text-sm font-medium text-gray-700 mb-2">Payment link</p>
               <div className="flex items-center gap-2">
-                <code className="flex-1 font-mono text-sm text-gray-900 bg-gray-50 px-3 py-2.5 rounded-lg border border-gray-200 truncate">
+                <code className="min-w-0 flex-1 truncate font-mono text-sm text-gray-900 bg-gray-50 px-3 py-2.5 rounded-lg border border-gray-200">
                   {checkoutLink}
                 </code>
                 <button
@@ -166,24 +166,24 @@ export default function MerchantCheckoutCreatePage() {
             <ArrowLeft size={18} strokeWidth={2} />
             Back to checkouts
           </Link>
-          <h1 className="text-3xl font-bold text-black mb-2">Create checkout</h1>
+          <h1 className="text-2xl sm:text-3xl font-semibold text-black mb-2">Create checkout</h1>
           <p className="text-gray-500">Share a Solana Pay link. Your customer pays USDC on Solana straight to your wallet.</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 mb-6 text-center">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 text-center">
           {[
             { title: '1. Enter amount', text: 'In naira (₦)' },
             { title: '2. Share link', text: 'Send to customer' },
             { title: '3. Get paid', text: 'USDC lands in your wallet' },
           ].map((step) => (
-            <div key={step.title} className="bg-white border border-gray-200 rounded-xl px-3 py-4">
-              <p className="text-sm font-semibold text-black">{step.title}</p>
-              <p className="text-xs text-gray-500 mt-0.5">{step.text}</p>
+            <div key={step.title} className="bg-white border border-gray-200 rounded-xl px-2 py-3 sm:px-3 sm:py-4">
+              <p className="text-xs sm:text-sm font-semibold text-black">{step.title}</p>
+              <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">{step.text}</p>
             </div>
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 space-y-6">
+        <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 md:p-8 space-y-6">
           <div>
             <label htmlFor="amount" className="block text-sm font-medium text-gray-700 mb-2">
               How much are you charging? <span className="text-red-500">*</span>

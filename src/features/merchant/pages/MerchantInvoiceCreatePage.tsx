@@ -117,7 +117,7 @@ export default function MerchantInvoiceCreatePage() {
             <div className="border-t border-gray-100 pt-5">
               <p className="text-sm font-medium text-gray-600 mb-2">Payment link</p>
               <div className="flex items-center gap-2">
-                <code className="flex-1 truncate border border-gray-200 bg-gray-50 px-3 py-2.5 font-mono text-xs text-gray-700">
+                <code className="min-w-0 flex-1 truncate border border-gray-200 bg-gray-50 px-3 py-2.5 font-mono text-xs text-gray-700">
                   {pageUrl}
                 </code>
                 <button
@@ -150,7 +150,7 @@ export default function MerchantInvoiceCreatePage() {
             </div>
           </div>
 
-          <div className="flex gap-3 mt-5">
+          <div className="flex flex-col sm:flex-row gap-3 mt-5">
             <Link
               to="/merchant/invoices"
               className="flex-1 py-2.5 bg-green-800 text-white text-sm font-medium text-center hover:bg-green-900 transition-colors"
@@ -177,30 +177,30 @@ export default function MerchantInvoiceCreatePage() {
             <ArrowLeft size={18} strokeWidth={2} />
             Back to invoices
           </Link>
-          <h1 className="text-3xl font-bold text-black mb-2">Create invoice</h1>
+          <h1 className="text-2xl sm:text-3xl font-semibold text-black mb-2">Create invoice</h1>
           <p className="text-gray-500">Charge a customer in naira. They pay with USDC on Solana via Solana Pay or by bank transfer, and the money lands in your Zero balance.</p>
           <p className="text-xs text-gray-400 mt-2">Free plan: up to 20 invoices per account. Delete an invoice to free a slot.</p>
         </div>
 
         {/* How it works */}
-        <div className="grid grid-cols-3 gap-3 mb-6 text-center">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-6 text-center">
           {[
             { title: '1. Enter amount', text: 'In naira (₦)' },
             { title: '2. Share details', text: 'Send to customer' },
             { title: '3. Get paid', text: 'Money hits your balance' },
           ].map((step) => (
-            <div key={step.title} className="bg-white border border-gray-200 rounded-xl px-3 py-4">
-              <p className="text-sm font-semibold text-black">{step.title}</p>
-              <p className="text-xs text-gray-500 mt-0.5">{step.text}</p>
+            <div key={step.title} className="bg-white border border-gray-200 rounded-xl px-2 py-3 sm:px-3 sm:py-4">
+              <p className="text-xs sm:text-sm font-semibold text-black">{step.title}</p>
+              <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5">{step.text}</p>
             </div>
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-6 md:p-8 space-y-6">
+        <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 md:p-8 space-y-6">
           {/* Payment method */}
           <div>
             <span className="block text-sm font-medium text-gray-700 mb-2">How will your customer pay?</span>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('usdc')}

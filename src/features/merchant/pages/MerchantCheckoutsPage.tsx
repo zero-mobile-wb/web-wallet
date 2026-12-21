@@ -140,7 +140,7 @@ export default function MerchantCheckoutsPage() {
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
-          <div className="overflow-x-auto" aria-busy="true" aria-label="Loading checkouts">
+          <div className="hidden md:block overflow-x-auto" aria-busy="true" aria-label="Loading checkouts">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -180,7 +180,7 @@ export default function MerchantCheckoutsPage() {
             </Link>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -268,6 +268,91 @@ export default function MerchantCheckoutsPage() {
             </table>
           </div>
         )}
+
+        {/* Mobile cards */}
+        <div className="md:hidden divide-y divide-gray-50">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="px-4 py-4 animate-pulse">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-4 w-32 bg-gray-100" />
+                  <div className="h-3 w-16 bg-gray-100" />
+                </div>
+                <div className="mt-2.5 h-3 w-20 bg-gray-100" />
+                <div className="mt-3 flex items-center justify-between">
+                  <div className="h-4 w-24 bg-gray-100" />
+                  <div className="h-3 w-20 bg-gray-100" />
+                </div>
+              </div>
+            ))
+          ) : filteredCheckouts.length === 0 ? null : (
+            filteredCheckouts.map((chk) => {
+              const status = getStatusMeta(chk.status)
+              const checkoutLink = `${window.location.origin}/checkout/${chk.reference}`
+              return (
+                <div key={chk.id} className="px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[13px] text-gray-900">{chk.reference}</p>
+                      <p className="mt-0.5 text-[11px] text-gray-400">Checkout</p>
+                    </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                      <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                      {status.label}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900 tabular-nums">{formatNaira(chk.amount)}</p>
+                      <p className="mt-0.5 text-xs text-gray-400 tabular-nums">${Number(chk.usdValue || 0).toFixed(2)} USDC</p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[11px] text-gray-400">{formatDate(chk.createdAt)}</p>
+                      {(chk.customerName || chk.customerEmail) && (
+                        <p className="mt-0.5 truncate text-xs text-gray-500">{chk.customerName || chk.customerEmail}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-end gap-1 border-t border-gray-50 pt-3">
+                    <button
+                      onClick={() => copyUrl(checkoutLink)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                      title="Copy checkout link"
+                    >
+                      <Copy size={15} strokeWidth={2} />
+                    </button>
+                    <a
+                      href={checkoutLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                      title="Open checkout page"
+                    >
+                      <ExternalLink size={15} strokeWidth={2} />
+                    </a>
+                    <Link
+                      to={`/merchant/checkouts/${chk.id}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-green-800 hover:bg-green-50"
+                    >
+                      View <ChevronRight size={14} strokeWidth={2} />
+                    </Link>
+                    <button
+                      onClick={() => {
+                        setActionError(null)
+                        setDeleteTarget(chk)
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600"
+                      title="Delete checkout"
+                      aria-label={`Delete checkout ${chk.reference}`}
+                    >
+                      <Trash2 size={15} strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
       </div>
 
       {deleteTarget && (

@@ -154,7 +154,7 @@ export default function MerchantInvoicesPage() {
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
-          <div className="overflow-x-auto" aria-busy="true" aria-label="Loading invoices">
+          <div className="hidden md:block overflow-x-auto" aria-busy="true" aria-label="Loading invoices">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -194,7 +194,7 @@ export default function MerchantInvoicesPage() {
             </Link>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -302,6 +302,111 @@ export default function MerchantInvoicesPage() {
             </table>
           </div>
         )}
+
+        {/* Mobile cards */}
+        <div className="md:hidden divide-y divide-gray-50">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="px-4 py-4 animate-pulse">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-4 w-32 bg-gray-100" />
+                  <div className="h-3 w-16 bg-gray-100" />
+                </div>
+                <div className="mt-2.5 h-3 w-20 bg-gray-100" />
+                <div className="mt-3 flex items-center justify-between">
+                  <div className="h-4 w-24 bg-gray-100" />
+                  <div className="h-3 w-20 bg-gray-100" />
+                </div>
+              </div>
+            ))
+          ) : filteredInvoices.length === 0 ? null : (
+            filteredInvoices.map((inv) => {
+              const status = getStatusMeta(inv.status)
+              const isNgn = inv.paymentMethod === 'ngn'
+              const copyValue = isNgn ? inv.vaAccountNumber : inv.address
+              return (
+                <div key={inv.id} className="px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[13px] text-gray-900">{inv.reference}</p>
+                      <p className="mt-0.5 text-[11px] text-gray-400">
+                        Invoice · {isNgn ? 'Bank transfer' : 'USDC'}
+                      </p>
+                    </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                      <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                      {status.label}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900 tabular-nums">
+                        {formatNaira(inv.nairaValue ?? inv.amount)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-400 tabular-nums">
+                        {isNgn ? 'Bank transfer' : formatUsdc(inv.usdValue ?? inv.amount)}
+                      </p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[11px] text-gray-400">{formatDate(inv.createdAt)}</p>
+                      {(inv.customerName || inv.customerEmail) && (
+                        <p className="mt-0.5 truncate text-xs text-gray-500">{inv.customerName || inv.customerEmail}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-end gap-1 border-t border-gray-50 pt-3">
+                    {inv.status === 'pending' && copyValue && (
+                      <button
+                        onClick={() => copyAddress(copyValue)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                        title={isNgn ? 'Copy account number' : 'Copy wallet address'}
+                      >
+                        <Copy size={15} strokeWidth={2} />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => copyInvoiceLink(inv)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                      title="Copy invoice page link"
+                    >
+                      {copiedRef === inv.reference ? (
+                        <Check size={15} strokeWidth={2} className="text-green-600" />
+                      ) : (
+                        <Link2 size={15} strokeWidth={2} />
+                      )}
+                    </button>
+                    <a
+                      href={invoiceUrl(inv)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                      title="Open invoice page"
+                    >
+                      <ExternalLink size={15} strokeWidth={2} />
+                    </a>
+                    <Link
+                      to={`/merchant/invoices/${inv.id}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-green-800 hover:bg-green-50"
+                    >
+                      View <ChevronRight size={14} strokeWidth={2} />
+                    </Link>
+                    <button
+                      onClick={() => {
+                        setActionError(null)
+                        setDeleteTarget(inv)
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600"
+                      title="Delete invoice"
+                      aria-label={`Delete invoice ${inv.reference}`}
+                    >
+                      <Trash2 size={15} strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
       </div>
 
       {deleteTarget && (

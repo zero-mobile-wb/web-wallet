@@ -93,17 +93,17 @@ export default function MerchantTransactionsPage() {
           <h1 className="text-2xl font-bold text-black">All Transactions</h1>
           <p className="text-gray-500 mt-1">Unified view of invoices and checkouts</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row gap-2">
           <a
             href="/merchant/invoices/new"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
           >
             <FileText size={18} strokeWidth={2} />
             New Invoice
           </a>
           <a
             href="/merchant/checkouts/new"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-green-600 text-white font-medium hover:bg-green-700"
           >
             <CreditCard size={18} strokeWidth={2} />
             New Checkout
@@ -123,11 +123,11 @@ export default function MerchantTransactionsPage() {
             className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-black/10 focus:border-black outline-none"
           />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row gap-2">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
-            className="px-4 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-black/10 focus:border-black outline-none bg-white min-w-[150px]"
+            className="px-4 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-black/10 focus:border-black outline-none bg-white w-full sm:w-auto sm:min-w-[150px]"
           >
             <option value="all">All Statuses</option>
             <option value="pending">Pending</option>
@@ -137,7 +137,7 @@ export default function MerchantTransactionsPage() {
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as any)}
-            className="px-4 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-black/10 focus:border-black outline-none bg-white min-w-[150px]"
+            className="px-4 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-black/10 focus:border-black outline-none bg-white w-full sm:w-auto sm:min-w-[150px]"
           >
             <option value="all">All Types</option>
             <option value="invoice">Invoices</option>
@@ -149,7 +149,7 @@ export default function MerchantTransactionsPage() {
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         {loading ? (
-          <div className="overflow-x-auto" aria-busy="true" aria-label="Loading transactions">
+          <div className="hidden md:block overflow-x-auto" aria-busy="true" aria-label="Loading transactions">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -198,7 +198,7 @@ export default function MerchantTransactionsPage() {
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full">
               <thead className="border-b border-gray-100">
                 <tr>
@@ -289,6 +289,95 @@ export default function MerchantTransactionsPage() {
             </table>
           </div>
         )}
+
+        {/* Mobile cards */}
+        <div className="md:hidden divide-y divide-gray-50">
+          {loading ? (
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="px-4 py-4 animate-pulse">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-4 w-32 bg-gray-100" />
+                  <div className="h-3 w-16 bg-gray-100" />
+                </div>
+                <div className="mt-2.5 h-3 w-20 bg-gray-100" />
+                <div className="mt-3 flex items-center justify-between">
+                  <div className="h-4 w-24 bg-gray-100" />
+                  <div className="h-3 w-20 bg-gray-100" />
+                </div>
+              </div>
+            ))
+          ) : filteredTransactions.length === 0 ? null : (
+            filteredTransactions.map((tx) => {
+              const isInvoice = tx.type ? tx.type === 'invoice' : tx.reference.startsWith('inv_')
+              const type = isInvoice ? 'invoice' : 'checkout'
+              const status = getStatusMeta(tx.status)
+              const checkoutLink = `${window.location.origin}/checkout/${tx.reference}`
+              return (
+                <div key={tx.id} className="px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[13px] text-gray-900">{tx.reference}</p>
+                      <p className="mt-0.5 text-[11px] text-gray-400">{isInvoice ? 'Invoice' : 'Checkout'}</p>
+                    </div>
+                    <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${status.text}`}>
+                      <span className={`h-1.5 w-1.5 ${status.dot}`} />
+                      {status.label}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900 tabular-nums">{formatNaira(tx.nairaValue)}</p>
+                      <p className="mt-0.5 text-xs text-gray-400 tabular-nums">{formatUsdc(tx.usdValue || 0)}</p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[11px] text-gray-400">{formatDate(tx.createdAt)}</p>
+                      {(tx.customerName || tx.customerEmail) && (
+                        <p className="mt-0.5 truncate text-xs text-gray-500">{tx.customerName || tx.customerEmail}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-end gap-1 border-t border-gray-50 pt-3">
+                    {isInvoice && 'address' in tx && tx.status === 'pending' && tx.address && (
+                      <button
+                        onClick={() => copyText(tx.address!)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                        title={tx.paymentMethod === 'ngn' ? 'Copy account number' : 'Copy wallet address'}
+                      >
+                        <Copy size={15} strokeWidth={2} />
+                      </button>
+                    )}
+                    {!isInvoice && (
+                      <>
+                        <button
+                          onClick={() => copyText(checkoutLink)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                          title="Copy checkout link"
+                        >
+                          <Copy size={15} strokeWidth={2} />
+                        </button>
+                        <a
+                          href={checkoutLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                          title="Open checkout page"
+                        >
+                          <ExternalLink size={15} strokeWidth={2} />
+                        </a>
+                      </>
+                    )}
+                    <a
+                      href={`/merchant/${type}s/${tx.id}`}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-green-800 hover:bg-green-50"
+                    >
+                      View <ChevronRight size={14} strokeWidth={2} />
+                    </a>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
       </div>
     </div>
   )
