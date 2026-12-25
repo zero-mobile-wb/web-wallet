@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
 import { Connection, PublicKey, Transaction } from '@solana/web3.js'
-import {
-  getAssociatedTokenAddress,
-  createAssociatedTokenAccountInstruction,
-  createTransferInstruction,
-} from '@solana/spl-token'
 import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
 import { env } from '../lib/env'
+import { ATA_RENT_LAMPORTS, buildSplTransferInstructions, countMissingDestinationAtas, type SplTransfer } from '../lib/solanaTransfers'
+import { sendGaslessTransfers } from '../lib/kora'
 import { CheckCircle2, AlertCircle, Info, ShieldCheck, Clock, X } from 'lucide-react'
 import mtnLogo from '../assets/networks/mtn.svg'
 import airtelLogo from '../assets/networks/airtel.svg'
@@ -260,27 +257,29 @@ export default function AirtimePage() {
     try {
       const connection = new Connection(RPC, 'confirmed')
       const owner = new PublicKey(address)
-      const mint = new PublicKey(USDC_MINT)
-      const fromAta = await getAssociatedTokenAddress(mint, owner)
+      const transfers: SplTransfer[] = [
+        { mint: USDC_MINT, recipient: depositAddress, amountRaw: Math.round((depositAmount ?? usdcAmount ?? 0) * 1e6) },
+      ]
+      if ((feeUsdc ?? 0) > 0) {
+        transfers.push({ mint: USDC_MINT, recipient: treasuryAddress, amountRaw: Math.round((feeUsdc ?? 0) * 1e6) })
+      }
 
-      const dest1 = new PublicKey(depositAddress)
-      const toAta1 = await getAssociatedTokenAddress(mint, dest1)
-      const toInfo1 = await connection.getAccountInfo(toAta1)
+      const missingAtas = await countMissingDestinationAtas(connection, transfers)
+      const solBalance = await connection.getBalance(owner).catch(() => 0)
+      const neededLamports = 5000 + missingAtas * ATA_RENT_LAMPORTS
 
-      const dest2 = new PublicKey(treasuryAddress)
-      const toAta2 = await getAssociatedTokenAddress(mint, dest2)
-      const toInfo2 = await connection.getAccountInfo(toAta2)
-
-      const tx = new Transaction()
-      if (!toInfo1) tx.add(createAssociatedTokenAccountInstruction(owner, toAta1, dest1, mint))
-      if (!toInfo2) tx.add(createAssociatedTokenAccountInstruction(owner, toAta2, dest2, mint))
-      tx.add(createTransferInstruction(fromAta, toAta1, owner, Math.round((depositAmount ?? usdcAmount ?? 0) * 10 ** 6)))
-      tx.add(createTransferInstruction(fromAta, toAta2, owner, Math.round((feeUsdc ?? 0) * 10 ** 6)))
-      tx.feePayer = owner
-      tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
-
-      const signed = await signSolanaTransaction(tx)
-      await connection.sendRawTransaction(signed.serialize())
+      if (solBalance < neededLamports) {
+        // No SOL for gas — Kora covers the network fee, paid in USDC.
+        await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction })
+      } else {
+        const tx = new Transaction()
+        for (const ix of await buildSplTransferInstructions(connection, owner, owner, transfers)) tx.add(ix)
+        tx.feePayer = owner
+        tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
+        const signed = await signSolanaTransaction(tx)
+        const sig = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: true })
+        await connection.confirmTransaction(sig, 'confirmed')
+      }
 
       setBusy(false)
       pollStatus()
