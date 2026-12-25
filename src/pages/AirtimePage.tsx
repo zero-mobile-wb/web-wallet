@@ -15,7 +15,9 @@ import mtnLogo from '../assets/networks/mtn.svg'
 import airtelLogo from '../assets/networks/airtel.svg'
 import gloLogo from '../assets/networks/glo.svg'
 import nineMobileLogo from '../assets/networks/9mobile.svg'
-import usdcLogo from '../assets/tokens/usdc.svg'
+
+// Official USDC icon (CoinGecko)
+const usdcLogo = 'https://assets.coingecko.com/coins/images/6319/large/USD_Coin_icon.png'
 
 const RPC = env.rpcFastUrl
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'

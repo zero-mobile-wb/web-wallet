@@ -78,9 +78,21 @@ interface ZSTransaction {
 interface ZSOrderStatus {
   success: boolean
   status: string
+  rawStatus?: string | null
   kind: string
   amount: number
   currency: string
+  usdcAmount?: number | null
+  feeUsdc?: number
+  totalUsdc?: number | null
+  treasuryStatus?: string | null
+  treasury?: {
+    address: string
+    amount: number
+    asset?: string
+    chain?: string
+    status?: string
+  } | null
 }
 
 function headers(token?: string) {
