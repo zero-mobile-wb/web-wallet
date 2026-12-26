@@ -11,6 +11,9 @@ export interface SplTransfer {
   mint: string
   recipient: string
   amountRaw: number
+  // Optional Solana Pay reference key — added to the transfer instruction as a
+  // read-only account so the payment can be looked up by reference on-chain.
+  reference?: string
 }
 
 export const ATA_RENT_LAMPORTS = 2039280
@@ -77,7 +80,13 @@ export async function buildSplTransferInstructions(
     if (!destInfo) {
       ixs.push(createAssociatedTokenAccountInstruction(feePayer, dest, recipient, mint, programId))
     }
-    ixs.push(createTransferInstruction(source, dest, owner, t.amountRaw, [], programId))
+    const ix = createTransferInstruction(source, dest, owner, t.amountRaw, [], programId)
+    if (t.reference) {
+      try {
+        ix.keys.push({ pubkey: new PublicKey(t.reference), isSigner: false, isWritable: false })
+      } catch { /* invalid reference — ignore */ }
+    }
+    ixs.push(ix)
   }
   return ixs
 }

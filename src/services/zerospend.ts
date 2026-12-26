@@ -69,6 +69,7 @@ interface ZSTransaction {
   amount: number | null
   currency: string | null
   status: string
+  rawStatus?: string | null
   effectiveStatus: string
   expiresAt: string | null
   createdAt: string
@@ -214,6 +215,29 @@ export const zerospendApi = {
     `/api/bitrefill/airtime/${encodeURIComponent(reference)}/status`,
     token
   ),
+
+  // GET /api/bitrefill/catalog?tab=gaming|ai|entertainment|electricity
+  catalog: (tab: string, token: string) =>
+    get<{ success: true; tab: string; products: any[] }>(
+      `/api/bitrefill/catalog?tab=${encodeURIComponent(tab)}`,
+      token
+    ).then(r => r.products),
+
+  // POST /api/bitrefill/giftcard/initialize — create gift card order (requires auth + 2FA)
+  giftcardInitialize: (token: string, twoFactorToken: string, body: { productId: string; packageId: string }) =>
+    post('/api/bitrefill/giftcard/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // GET /api/bitrefill/giftcard/:reference/status — poll gift card order status
+  giftcardStatus: (reference: string, token?: string) =>
+    get<any>(`/api/bitrefill/giftcard/${encodeURIComponent(reference)}/status`, token),
+
+  // POST /api/bitrefill/electricity/initialize — create electricity bill order (requires auth + 2FA)
+  electricityInitialize: (token: string, twoFactorToken: string, body: { productId: string; packageId: string; meterNumber: string }) =>
+    post('/api/bitrefill/electricity/initialize', body, token, { 'x-2fa-token': twoFactorToken }),
+
+  // GET /api/bitrefill/electricity/:reference/status — poll electricity order status
+  electricityStatus: (reference: string, token?: string) =>
+    get<any>(`/api/bitrefill/electricity/${encodeURIComponent(reference)}/status`, token),
 
   // GET /api/bitrefill/data/plans?network=Airtel — data bundles for a network
   dataPlans: (network: string, token?: string) =>

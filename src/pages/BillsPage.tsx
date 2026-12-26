@@ -7,7 +7,7 @@ import { zerospendApi } from '../services/zerospend'
 import { env } from '../lib/env'
 import { ATA_RENT_LAMPORTS, buildSplTransferInstructions, countMissingDestinationAtas, type SplTransfer } from '../lib/solanaTransfers'
 import { sendGaslessTransfers } from '../lib/kora'
-import { CheckCircle2, AlertCircle, Info, ShieldCheck, Clock, X } from 'lucide-react'
+import { CheckCircle2, AlertCircle, Info, ShieldCheck, Clock, X, Copy, Check } from 'lucide-react'
 import mtnLogo from '../assets/networks/mtn.svg'
 import airtelLogo from '../assets/networks/airtel.svg'
 import gloLogo from '../assets/networks/glo.svg'
@@ -20,7 +20,7 @@ const RPC = env.rpcFastUrl
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 
 type Step = 'idle' | 'pay' | 'verify' | 'done'
-type Mode = 'airtime' | 'data'
+type Mode = 'airtime' | 'data' | 'gaming' | 'ai' | 'entertainment' | 'electricity'
 type DataPlan = {
   id: string
   value: string
@@ -29,6 +29,24 @@ type DataPlan = {
   feeUsdc: number
   totalUsdc: number
 }
+type CatalogPackage = {
+  id: string
+  label: string
+  value: string
+  amount: number | null
+  ngnAmount: number | null
+  usdcAmount: number
+  feeUsdc: number
+  totalUsdc: number
+}
+type CatalogProduct = {
+  id: string
+  name: string
+  image: string
+  currency: string
+  recipientType: string
+  packages: CatalogPackage[]
+}
 type OrderSummary = {
   type: Mode
   network: string
@@ -36,6 +54,17 @@ type OrderSummary = {
   ngnAmount: number
   bundle?: string
 }
+
+const MODE_TABS: { id: Mode; label: string }[] = [
+  { id: 'airtime', label: 'Airtime' },
+  { id: 'data', label: 'Data' },
+  { id: 'gaming', label: 'Gaming' },
+  { id: 'ai', label: 'AI' },
+  { id: 'entertainment', label: 'Entertainment' },
+  { id: 'electricity', label: 'Electricity' },
+]
+
+const isCatalogMode = (m: Mode) => m === 'gaming' || m === 'ai' || m === 'entertainment' || m === 'electricity'
 
 const NETWORKS = [
   { label: 'MTN', value: 'MTN', logo: mtnLogo, min: '₦5' },
@@ -58,8 +87,8 @@ const secondaryBtnCls =
 
 const formatBundle = (value: string) => value.replace(/\bgb\b/gi, 'GB')
 
-export default function AirtimePage() {
-  const { token } = useAuth()
+export default function BillsPage() {
+  const { token, account } = useAuth()
   const { user: realPrivyUser } = usePrivy()
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
   const address = isSolanaAddress(privyUser?.walletAddress)
@@ -91,6 +120,15 @@ export default function AirtimePage() {
   const [treasuryAddress, setTreasuryAddress] = useState<string>('')
   const [statusText, setStatusText] = useState<string>('')
   const [orderSummary, setOrderSummary] = useState<OrderSummary | null>(null)
+
+  const [catalog, setCatalog] = useState<CatalogProduct[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState('')
+  const [selectedProductId, setSelectedProductId] = useState('')
+  const [selectedPackageId, setSelectedPackageId] = useState('')
+  const [meterNumber, setMeterNumber] = useState('')
+  const [redemption, setRedemption] = useState<{ code?: string; pin?: string; instructions?: string; link?: string } | null>(null)
+  const [copiedCode, setCopiedCode] = useState(false)
 
   const quoteUsdc = useCallback(() => {
     const n = Number(amountNgn)
@@ -142,25 +180,61 @@ export default function AirtimePage() {
     return () => { cancelled = true }
   }, [mode, network, token])
 
-  const selectedPlan = plans.find((p) => p.id === selectedPlanId) || null
+  // Load catalog products for gift card / electricity tabs.
+  useEffect(() => {
+    if (!isCatalogMode(mode)) {
+      setCatalog([]); setCatalogError(''); setSelectedProductId(''); setSelectedPackageId('')
+      return
+    }
+    if (!token) return
+    let cancelled = false
+    setCatalogLoading(true)
+    setCatalogError('')
+    setCatalog([])
+    setSelectedProductId('')
+    setSelectedPackageId('')
+    zerospendApi.catalog(mode, token)
+      .then((products) => { if (!cancelled) setCatalog((products || []) as CatalogProduct[]) })
+      .catch((e: any) => {
+        if (cancelled) return
+        setCatalog([])
+        setCatalogError(e?.message || 'Could not load products')
+      })
+      .finally(() => { if (!cancelled) setCatalogLoading(false) })
+    return () => { cancelled = true }
+  }, [mode, token])
 
-  const preview = mode === 'data'
-    ? (selectedPlan
+  const isCatalog = isCatalogMode(mode)
+  const selectedPlan = plans.find((p) => p.id === selectedPlanId) || null
+  const selectedCatalogProduct = catalog.find((p) => p.id === selectedProductId) || null
+  const selectedCatalogPackage = selectedCatalogProduct?.packages.find((p) => p.id === selectedPackageId) || null
+
+  const preview = isCatalog
+    ? (selectedCatalogPackage
       ? {
-          label: formatBundle(selectedPlan.value),
-          usdcAmount: selectedPlan.usdcAmount,
-          feeUsdc: selectedPlan.feeUsdc,
-          totalUsdc: selectedPlan.totalUsdc,
+          label: selectedCatalogPackage.label,
+          usdcAmount: selectedCatalogPackage.usdcAmount,
+          feeUsdc: selectedCatalogPackage.feeUsdc,
+          totalUsdc: selectedCatalogPackage.totalUsdc,
         }
       : null)
-    : (totalUsdc != null && usdcAmount != null && feeUsdc != null
-      ? {
-          label: `${Number(amountNgn || 0).toLocaleString()} NGN`,
-          usdcAmount,
-          feeUsdc,
-          totalUsdc,
-        }
-      : null)
+    : mode === 'data'
+      ? (selectedPlan
+        ? {
+            label: formatBundle(selectedPlan.value),
+            usdcAmount: selectedPlan.usdcAmount,
+            feeUsdc: selectedPlan.feeUsdc,
+            totalUsdc: selectedPlan.totalUsdc,
+          }
+        : null)
+      : (totalUsdc != null && usdcAmount != null && feeUsdc != null
+        ? {
+            label: `${Number(amountNgn || 0).toLocaleString()} NGN`,
+            usdcAmount,
+            feeUsdc,
+            totalUsdc,
+          }
+        : null)
 
   const clearOrder = () => {
     setReference('')
@@ -169,12 +243,16 @@ export default function AirtimePage() {
     setTreasuryAddress('')
     setStatusText('')
     setOrderSummary(null)
+    setRedemption(null)
   }
 
   const switchMode = (next: Mode) => {
     if (next === mode || orderActive || busy) return
     setMode(next)
     setSelectedPlanId('')
+    setSelectedProductId('')
+    setSelectedPackageId('')
+    setMeterNumber('')
     setPlans([])
     setPlansError('')
     setMsg(null)
@@ -185,6 +263,10 @@ export default function AirtimePage() {
     if (next === 'data' && network && network !== 'Airtel') {
       setNetwork('')
     }
+    if (isCatalogMode(next)) {
+      setNetwork('')
+      setPhone('')
+    }
   }
 
   const createOrder = async () => {
@@ -192,12 +274,20 @@ export default function AirtimePage() {
     if (mode === 'data') {
       if (!network || !phone || !selectedPlan || pin.length !== 4)
         return setMsg({ ok: false, text: 'Fill in all fields including your 4-digit PIN.' })
-    } else {
+    } else if (mode === 'airtime') {
       if (!network || !phone || !amountNgn || pin.length !== 4)
         return setMsg({ ok: false, text: 'Fill in all fields including your 4-digit PIN.' })
       const n = Number(amountNgn)
       if (n <= 0) return setMsg({ ok: false, text: 'Amount must be greater than 0' })
       if (!totalUsdc) return setMsg({ ok: false, text: 'Invalid quote.' })
+    } else if (mode === 'electricity') {
+      if (!selectedCatalogProduct || !selectedCatalogPackage || !meterNumber.trim() || pin.length !== 4)
+        return setMsg({ ok: false, text: 'Fill in all fields including your 4-digit PIN.' })
+      if (!/^\d{5,15}$/.test(meterNumber.trim()))
+        return setMsg({ ok: false, text: 'Enter a valid meter / account number.' })
+    } else {
+      if (!selectedCatalogProduct || !selectedCatalogPackage || pin.length !== 4)
+        return setMsg({ ok: false, text: 'Choose a gift card and denomination, then enter your 4-digit PIN.' })
     }
     if (!address) return setMsg({ ok: false, text: 'Connect your Solana wallet.' })
 
@@ -208,21 +298,44 @@ export default function AirtimePage() {
       const tf = authRes?.twoFactorToken
       if (!tf) throw new Error('No 2FA token returned')
 
-      const res: any = mode === 'data'
-        ? await zerospendApi.dataInitialize(token, tf, {
-            packageId: selectedPlan!.id,
-            phone,
-            network,
-          })
-        : await zerospendApi.airtimeInitialize(token, tf, {
-            type: 'airtime',
-            amount: Number(amountNgn),
-            phone,
-            network,
-          })
+      let res: any
+      if (mode === 'data') {
+        res = await zerospendApi.dataInitialize(token, tf, {
+          packageId: selectedPlan!.id,
+          phone,
+          network,
+        })
+      } else if (mode === 'airtime') {
+        res = await zerospendApi.airtimeInitialize(token, tf, {
+          type: 'airtime',
+          amount: Number(amountNgn),
+          phone,
+          network,
+        })
+      } else if (mode === 'electricity') {
+        res = await zerospendApi.electricityInitialize(token, tf, {
+          productId: selectedCatalogProduct!.id,
+          packageId: selectedCatalogPackage!.id,
+          meterNumber: meterNumber.trim(),
+        })
+      } else {
+        res = await zerospendApi.giftcardInitialize(token, tf, {
+          productId: selectedCatalogProduct!.id,
+          packageId: selectedCatalogPackage!.id,
+        })
+      }
 
-      const ngn = Number(res?.ngnAmount ?? res?.data?.ngnAmount ?? (mode === 'data' ? selectedPlan!.ngnAmount : Number(amountNgn)))
-      const bundle = res?.bundle || res?.data?.bundle || (mode === 'data' ? selectedPlan!.value : undefined)
+      const fallbackNgn = mode === 'data'
+        ? selectedPlan!.ngnAmount
+        : mode === 'airtime'
+          ? Number(amountNgn)
+          : mode === 'electricity'
+            ? (selectedCatalogPackage!.ngnAmount ?? 0)
+            : 0
+      const ngn = Number(res?.ngnAmount ?? res?.data?.ngnAmount ?? fallbackNgn)
+      const bundle = res?.bundle || res?.data?.bundle || (mode === 'data'
+        ? selectedPlan!.value
+        : isCatalog ? selectedCatalogPackage!.label : undefined)
 
       setReference(res?.reference || res?.data?.reference || '')
       setDepositAddress(res?.deposit?.address || res?.data?.depositAddress || res?.data?.deposit?.address || '')
@@ -238,8 +351,10 @@ export default function AirtimePage() {
 
       setOrderSummary({
         type: mode,
-        network,
-        phone,
+        network: isCatalog ? selectedCatalogProduct!.name : network,
+        phone: mode === 'electricity'
+          ? meterNumber.trim()
+          : isCatalog ? (account?.email || '') : phone,
         ngnAmount: Number.isFinite(ngn) ? ngn : 0,
         ...(bundle ? { bundle } : {}),
       })
@@ -294,14 +409,18 @@ export default function AirtimePage() {
     if (!reference) return
     setBusy(true)
     let done = false
-    const isData = (orderSummary?.type || mode) === 'data'
+    const activeMode: Mode = orderSummary?.type || mode
     const loop = async () => {
       for (let i = 0; i < 30 && !done; i++) {
         await new Promise(r => setTimeout(r, 2000))
         try {
-          const s: any = isData
+          const s: any = activeMode === 'data'
             ? await zerospendApi.dataStatus(reference, token ?? undefined)
-            : await zerospendApi.airtimeStatus(reference, token ?? undefined)
+            : activeMode === 'airtime'
+              ? await zerospendApi.airtimeStatus(reference, token ?? undefined)
+              : activeMode === 'electricity'
+                ? await zerospendApi.electricityStatus(reference, token ?? undefined)
+                : await zerospendApi.giftcardStatus(reference, token ?? undefined)
           const label =
             s?.status === 'pending'
               ? (s?.bitrefillStatus === 'delivered'
@@ -311,6 +430,7 @@ export default function AirtimePage() {
           setStatusText(label)
           if (s?.status === 'completed') {
             done = true
+            setRedemption(s?.redemption || null)
             setStep('done')
             setMsg(null)
             break
@@ -334,63 +454,216 @@ export default function AirtimePage() {
     setStep('idle'); setNetwork(''); setPhone(''); setPin(''); setAmountNgn('')
     setUsdcAmount(null); setFeeUsdc(null); setTotalUsdc(null)
     setSelectedPlanId('')
+    setSelectedProductId(''); setSelectedPackageId(''); setMeterNumber('')
+    setCopiedCode(false)
     clearOrder()
     setMsg(null)
   }
 
   const isValidPhone = /^(\+234|0)[789][01]\d{8}$/.test(phone)
+  const isValidMeter = /^\d{5,15}$/.test(meterNumber.trim())
   const minAmount = NETWORKS.find(n => n.value === network)?.min || '₦5'
   const orderActive = step === 'pay' || step === 'verify'
-  const formValid = mode === 'data'
-    ? !!(network && phone && isValidPhone && selectedPlan && address && pin.length === 4)
-    : !!(network && phone && amountNgn && isValidPhone && totalUsdc && address && pin.length === 4)
+  const formValid = isCatalog
+    ? !!(selectedCatalogProduct && selectedCatalogPackage && address && pin.length === 4 && (mode !== 'electricity' || isValidMeter))
+    : mode === 'data'
+      ? !!(network && phone && isValidPhone && selectedPlan && address && pin.length === 4)
+      : !!(network && phone && amountNgn && isValidPhone && totalUsdc && address && pin.length === 4)
   const payableAmount = Number(depositAmount ?? usdcAmount ?? 0)
   const feeAmount = feeUsdc ?? 0
   const availableNetworks = mode === 'data'
     ? NETWORKS.filter((n) => n.value === 'Airtel')
     : NETWORKS
+  const summaryLine = orderSummary
+    ? (orderSummary.type === 'data'
+        ? `${orderSummary.network} · ${formatBundle(orderSummary.bundle || '')} · ${orderSummary.phone}`
+        : orderSummary.type === 'airtime'
+          ? `₦${orderSummary.ngnAmount.toLocaleString()} ${orderSummary.network} · ${orderSummary.phone}`
+          : orderSummary.type === 'electricity'
+            ? `${orderSummary.network} · ${orderSummary.bundle || ''} · Meter ${orderSummary.phone}`
+            : `${orderSummary.network} · ${orderSummary.bundle || ''}`)
+    : ''
 
   return (
     <main className="w-full px-6 py-6">
-      <div className="max-w-2xl mx-auto">
+      <div className="max-w-5xl mx-auto">
         <div className="mb-5">
           <h1 className="text-2xl font-bold text-black tracking-tight">
-            {mode === 'data' ? 'Buy Data' : 'Buy Airtime'}
+            Bill Payment
           </h1>
           <p className="text-sm text-gray-500 mt-1">
             {mode === 'data'
               ? 'Buy mobile data bundles with USDC from your wallet.'
-              : 'Top up any Nigerian number with USDC from your wallet.'}
+              : mode === 'airtime'
+                ? 'Top up any Nigerian number with USDC from your wallet.'
+                : mode === 'electricity'
+                  ? 'Pay Nigerian electricity bills with USDC from your wallet.'
+                  : mode === 'gaming'
+                    ? 'Buy gaming gift cards with USDC from your wallet.'
+                    : mode === 'ai'
+                      ? 'Buy AI gift cards with USDC from your wallet.'
+                      : 'Buy entertainment gift cards with USDC from your wallet.'}
           </p>
         </div>
 
-        {/* Airtime / Data toggle */}
-        <div className="inline-flex items-center rounded-lg border border-gray-200 bg-white p-1 mb-4">
-          {(['airtime', 'data'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => switchMode(m)}
-              disabled={orderActive || busy}
-              className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                mode === m ? 'bg-green-800 text-white' : 'text-gray-600 hover:text-black'
-              }`}
-            >
-              {m === 'airtime' ? 'Airtime' : 'Data'}
-            </button>
-          ))}
-        </div>
-
-        {/* Order form — always visible */}
-        <section className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <h2 className="text-sm font-semibold text-black">
-              {mode === 'data' ? 'Data details' : 'Order details'}
-            </h2>
-            <span className="text-[11px] font-medium text-gray-400">1 USDC = ₦{NGN_RATE.toLocaleString()}</span>
+        <div className="flex flex-col lg:flex-row lg:items-start gap-5">
+          {/* Bill Payment tabs: left rail on desktop, horizontal on mobile */}
+          <div className="flex flex-wrap lg:flex-col items-center lg:items-stretch gap-1.5 rounded-lg border border-gray-200 bg-white p-1 w-full lg:w-44 shrink-0">
+            {MODE_TABS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => switchMode(m.id)}
+                disabled={orderActive || busy}
+                className={`px-4 py-2 rounded-md text-sm font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed lg:w-full lg:text-left ${
+                  mode === m.id ? 'bg-green-800 text-white' : 'text-gray-600 hover:text-black'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
 
-          <label className="block text-xs font-medium text-gray-500 mb-1.5">Network</label>
+          <div className="flex-1 min-w-0">
+        {/* Order form — always visible */}
+        <section className={isCatalog ? undefined : 'bg-white border border-gray-200 rounded-xl p-5 sm:p-6'}>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h2 className="text-sm font-semibold text-black">
+              {isCatalog
+                ? (mode === 'electricity' ? 'Electricity details' : 'Gift card details')
+                : mode === 'data' ? 'Data details' : 'Order details'}
+            </h2>
+            <span className="text-[11px] font-medium text-gray-400">
+              {mode === 'gaming' || mode === 'ai' || mode === 'entertainment'
+                ? 'Gift cards paid in USDC'
+                : `1 USDC = ₦${NGN_RATE.toLocaleString()}`}
+            </span>
+          </div>
+
+          {isCatalog ? (
+            <>
+              {catalogLoading && (
+                <div className="flex items-center gap-2 text-xs text-gray-500 py-6">
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-gray-200 border-t-green-700 animate-spin" />
+                  Loading {mode === 'electricity' ? 'electricity providers' : 'gift cards'}…
+                </div>
+              )}
+              {!catalogLoading && catalogError && (
+                <div className="mb-5 flex items-start gap-2.5 rounded-lg bg-amber-50 border border-amber-200 p-3.5">
+                  <Info className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                  <p className="text-xs text-amber-800 leading-relaxed">{catalogError}</p>
+                </div>
+              )}
+              {!catalogLoading && !catalogError && catalog.length === 0 && (
+                <p className="text-xs text-gray-400 mb-5">No products available right now.</p>
+              )}
+              {!catalogLoading && !catalogError && catalog.length > 0 && !selectedCatalogProduct && (
+                <div className="mb-5">
+                  <label className="block text-xs font-medium text-gray-500 mb-1.5">
+                    {mode === 'electricity' ? 'Electricity provider' : 'Gift card'}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {catalog.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={orderActive}
+                        onClick={() => { setSelectedProductId(p.id); setSelectedPackageId('') }}
+                        className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white p-3 text-left transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:opacity-70"
+                      >
+                        <img src={p.image} alt={p.name} className="h-14 w-24 rounded-md object-cover bg-gray-50 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-black truncate">{p.name}</p>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            {p.currency === 'NGN' ? `${p.packages.length} amounts` : `${p.packages.length} denominations`}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {!catalogLoading && !catalogError && selectedCatalogProduct && (
+                <div className="mb-5 space-y-4">
+                  <div className="flex items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <img src={selectedCatalogProduct.image} alt={selectedCatalogProduct.name} className="h-14 w-24 rounded-md object-cover bg-white shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-black truncate">{selectedCatalogProduct.name}</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">Gift card details</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={orderActive}
+                      onClick={() => { setSelectedProductId(''); setSelectedPackageId(''); setMeterNumber('') }}
+                      className="text-xs font-medium text-green-700 hover:text-green-600 disabled:opacity-60"
+                    >
+                      Change
+                    </button>
+                  </div>
+
+                  {mode === 'electricity' && (
+                    <div>
+                      <label className="block text-xs font-medium text-gray-500 mb-1.5">Meter / Account number</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={meterNumber}
+                        disabled={orderActive}
+                        onChange={e => setMeterNumber(e.target.value.replace(/\D/g, ''))}
+                        placeholder="e.g. 08123456789 or meter number"
+                        maxLength={15}
+                        className={`${inputCls} ${isValidMeter ? 'border-green-500 focus:border-green-600' : ''}`}
+                      />
+                      <p className="text-[11px] text-gray-400 mt-1.5">Enter the prepaid meter or account number for this provider.</p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1.5">
+                      {mode === 'electricity' ? 'Amount' : 'Denomination'}
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {selectedCatalogProduct.packages.map((pkg) => {
+                        const selected = selectedPackageId === pkg.id
+                        return (
+                          <button
+                            key={pkg.id}
+                            type="button"
+                            disabled={orderActive}
+                            onClick={() => setSelectedPackageId(pkg.id)}
+                            className={`flex flex-col items-start gap-0.5 px-3 py-2.5 rounded-lg border bg-white text-left transition-colors disabled:opacity-70 ${
+                              selected ? 'border-green-700 ring-1 ring-green-700' : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            <span className="text-sm font-semibold text-black">{pkg.label}</span>
+                            <span className="text-[11px] text-gray-500">
+                              {pkg.usdcAmount.toFixed(2)} USDC · fee {pkg.feeUsdc.toFixed(2)}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1.5">
+                      Selected {mode === 'electricity' ? 'amount' : 'denomination'}
+                    </label>
+                    <div className="w-full px-3.5 py-2.5 rounded-lg border border-gray-200 bg-gray-50 text-sm text-black truncate">
+                      {selectedCatalogPackage
+                        ? `${selectedCatalogPackage.label} · ${selectedCatalogPackage.usdcAmount.toFixed(2)} USDC`
+                        : 'Choose an option above'}
+                    </div>
+                    {mode !== 'electricity' && (
+                      <p className="text-[11px] text-gray-400 mt-1.5">Gift card code is shown here and emailed to your account email after delivery.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <label className="block text-xs font-medium text-gray-500 mb-1.5">Network</label>
           <div className={`grid gap-2.5 mb-5 ${mode === 'data' ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
             {availableNetworks.map(n => (
               <button
@@ -495,6 +768,8 @@ export default function AirtimePage() {
               )}
             </div>
           )}
+            </>
+          )}
 
           <div className="mb-5">
             <label className="block text-xs font-medium text-gray-500 mb-1.5">ZeroSpend PIN</label>
@@ -518,7 +793,9 @@ export default function AirtimePage() {
           {preview && (
             <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2 mb-5">
               <div className="flex justify-between items-center text-sm">
-                <span className="text-gray-600">{mode === 'data' ? 'Bundle' : 'Airtime'}</span>
+                <span className="text-gray-600">
+                  {isCatalog ? (mode === 'electricity' ? 'Bill' : 'Gift card') : mode === 'data' ? 'Bundle' : 'Airtime'}
+                </span>
                 <span className="font-medium text-black">{preview.label}</span>
               </div>
               <div className="flex justify-between items-center text-sm">
@@ -548,7 +825,7 @@ export default function AirtimePage() {
                 ? 'Complete payment'
                 : step === 'verify'
                   ? 'Verifying below…'
-                  : mode === 'data' ? 'Buy Data' : 'Buy Airtime'}
+                  : mode === 'data' ? 'Buy Data' : mode === 'airtime' ? 'Buy Airtime' : mode === 'electricity' ? 'Pay Electricity' : 'Buy Gift Card'}
           </button>
 
           {!address && (
@@ -594,12 +871,8 @@ export default function AirtimePage() {
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                   {statusText || 'checking…'}
                 </div>
-                {orderSummary && (
-                  <p className="text-xs text-gray-400 mt-2">
-                    {orderSummary.type === 'data'
-                      ? `${orderSummary.network} · ${formatBundle(orderSummary.bundle || '')} · ${orderSummary.phone}`
-                      : `${orderSummary.network} · ${orderSummary.phone} · ₦${orderSummary.ngnAmount.toLocaleString()}`}
-                  </p>
+                {summaryLine && (
+                  <p className="text-xs text-gray-400 mt-2">{summaryLine}</p>
                 )}
               </div>
             </div>
@@ -624,21 +897,76 @@ export default function AirtimePage() {
               </div>
               <div className="flex-1 min-w-0">
                 <h2 className="text-sm font-semibold text-black">
-                  {orderSummary?.type === 'data' ? 'Data delivered' : 'Airtime delivered'}
+                  {orderSummary?.type === 'data'
+                    ? 'Data delivered'
+                    : orderSummary?.type === 'airtime'
+                      ? 'Airtime delivered'
+                      : orderSummary?.type === 'electricity'
+                        ? 'Electricity bill paid'
+                        : 'Gift card delivered'}
                 </h2>
                 <p className="text-sm text-gray-500 mt-1">
                   {orderSummary?.type === 'data'
                     ? `${orderSummary.phone} received ${formatBundle(orderSummary.bundle || '')} data on ${orderSummary.network}.`
-                    : `${orderSummary?.phone || phone} received ₦${(orderSummary?.ngnAmount ?? Number(amountNgn || 0)).toLocaleString()} ${orderSummary?.network || network} airtime.`}
+                    : orderSummary?.type === 'airtime'
+                      ? `${orderSummary?.phone || phone} received ₦${(orderSummary?.ngnAmount ?? Number(amountNgn || 0)).toLocaleString()} ${orderSummary?.network || network} airtime.`
+                      : orderSummary?.type === 'electricity'
+                        ? `${orderSummary.network} · ${orderSummary.bundle || ''} · meter ${orderSummary.phone} paid successfully.`
+                        : `${orderSummary?.network || ''} · ${orderSummary?.bundle || ''} delivered.`}
                 </p>
                 {reference && <p className="text-[11px] font-mono text-gray-400 mt-1">Ref {reference}</p>}
               </div>
             </div>
+            {redemption && (redemption.code || redemption.pin || redemption.instructions || redemption.link) && (
+              <div className="mt-4 rounded-xl border border-green-100 bg-green-50 p-4">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-green-800">
+                  {redemption.code || redemption.pin ? 'Gift card code' : 'Gift card redemption'}
+                </p>
+                {(redemption.code || redemption.pin) && (
+                  <div className="mt-1 flex items-center gap-2">
+                    <code className="flex-1 break-all font-mono text-sm font-semibold text-black">
+                      {redemption.code || redemption.pin}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const value = String(redemption.code || redemption.pin)
+                        navigator.clipboard.writeText(value)
+                          .then(() => { setCopiedCode(true); setTimeout(() => setCopiedCode(false), 1500) })
+                          .catch(() => {})
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-green-200 bg-white px-2.5 py-1.5 text-xs font-medium text-green-800 hover:bg-green-100"
+                    >
+                      {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedCode ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
+                {redemption.pin && redemption.code && (
+                  <p className="mt-1 text-xs text-green-700">PIN: {redemption.pin}</p>
+                )}
+                {redemption.instructions && (
+                  <p className="mt-2 text-xs text-green-700 leading-relaxed whitespace-pre-line">{redemption.instructions}</p>
+                )}
+                {redemption.link && (
+                  <a
+                    href={redemption.link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-block text-xs font-medium text-green-800 underline"
+                  >
+                    Open redemption link
+                  </a>
+                )}
+              </div>
+            )}
             <button type="button" onClick={reset} className={`${primaryBtnCls} mt-4`}>
               Buy again
             </button>
           </section>
         )}
+          </div>
+        </div>
       </div>
 
       {step === 'pay' && (
@@ -665,18 +993,20 @@ export default function AirtimePage() {
             </div>
 
             <div className="p-5 sm:p-6">
-              {orderSummary && (
-                <p className="text-sm text-gray-600">
-                  {orderSummary.type === 'data'
-                    ? `${orderSummary.network} · ${formatBundle(orderSummary.bundle || '')} · ${orderSummary.phone}`
-                    : `₦${orderSummary.ngnAmount.toLocaleString()} ${orderSummary.network} · ${orderSummary.phone}`}
-                </p>
+              {summaryLine && (
+                <p className="text-sm text-gray-600">{summaryLine}</p>
               )}
 
               <div className="mt-4 space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-4">
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-gray-600">
-                    {orderSummary?.type === 'data' ? 'Data bundle' : 'Airtime'}
+                    {orderSummary?.type === 'data'
+                      ? 'Data bundle'
+                      : orderSummary?.type === 'airtime'
+                        ? 'Airtime'
+                        : orderSummary?.type === 'electricity'
+                          ? 'Electricity'
+                          : 'Gift card'}
                   </span>
                   <span className="inline-flex items-center gap-1.5 font-medium text-black tabular-nums">
                     {payableAmount.toFixed(4)}

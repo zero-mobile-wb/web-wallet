@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import { usePrivy } from '@privy-io/react-auth'
+import { Connection, PublicKey } from '@solana/web3.js'
 import {
   CheckCircle,
   Copy,
@@ -12,6 +14,8 @@ import {
   Wallet,
 } from 'lucide-react'
 import { env } from '../lib/env'
+import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
+import { paySolanaPay } from '../lib/solanaPay'
 import QrCode from '../components/QrCode'
 
 type PublicInvoice = {
@@ -48,12 +52,19 @@ function formatDate(iso: string): string {
 
 export default function PublicInvoicePage() {
   const { reference } = useParams<{ reference: string }>()
+  const { user: realPrivyUser, authenticated, login } = usePrivy()
+  const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
+  const walletAddress = isSolanaAddress(privyUser?.walletAddress) ? privyUser!.walletAddress! : ''
+  const { signSolanaTransaction } = usePrivyChains()
   const [invoice, setInvoice] = useState<PublicInvoice | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [verifying, setVerifying] = useState(false)
   const [verifyNote, setVerifyNote] = useState<string | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [payError, setPayError] = useState<string | null>(null)
+  const [paySignature, setPaySignature] = useState<string | null>(null)
 
   const statusRef = useRef<string | null>(null)
   const timerRef = useRef<number | null>(null)
@@ -122,6 +133,44 @@ export default function PublicInvoicePage() {
   }
 
   const isPending = invoice?.status === 'pending'
+
+  const payWithWallet = async () => {
+    if (!invoice) return
+    setPayError(null)
+    if (!authenticated) {
+      try { await login() } catch { setPayError('Sign in to pay with your wallet.') }
+      return
+    }
+    if (!walletAddress) {
+      setPayError('Your Solana wallet is still being prepared. Wait a moment and try again.')
+      return
+    }
+    if (!invoice.recipient || !(Number(invoice.amountUsdc) > 0)) {
+      setPayError('This invoice is missing Solana Pay details.')
+      return
+    }
+    setPaying(true)
+    setPaySignature(null)
+    try {
+      const connection = new Connection(env.rpcFastUrl, 'confirmed')
+      const owner = new PublicKey(walletAddress)
+      const { signature } = await paySolanaPay({
+        connection,
+        owner,
+        recipient: invoice.recipient,
+        amountUsdc: Number(invoice.amountUsdc),
+        reference: invoice.solanaPayReference || null,
+        signTransaction: signSolanaTransaction,
+      })
+      setPaySignature(signature)
+      setVerifyNote('Payment sent — confirming on-chain…')
+      window.setTimeout(() => { load({ verify: true }) }, 2500)
+    } catch (e: any) {
+      setPayError(e?.message || 'Payment failed. Please try again.')
+    } finally {
+      setPaying(false)
+    }
+  }
 
   return (
     <div className="min-h-screen w-full bg-white">
@@ -286,16 +335,48 @@ export default function PublicInvoicePage() {
                     <p className="text-lg font-semibold text-gray-900">Pay with USDC</p>
                     <p className="mt-1 text-sm text-gray-500">Solana network</p>
 
+                    {/* Embedded (Privy) wallet payment */}
+                    <div className="mt-5">
+                      <button
+                        type="button"
+                        onClick={payWithWallet}
+                        disabled={paying || (authenticated && !walletAddress)}
+                        className="inline-flex h-12 w-full items-center justify-center gap-2 bg-[#166534] text-base font-medium text-white transition-colors hover:bg-[#14532d] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {paying ? (
+                          <Loader2 size={18} strokeWidth={2} className="animate-spin" />
+                        ) : (
+                          <Wallet size={18} strokeWidth={2} />
+                        )}
+                        {paying
+                          ? 'Confirm payment in your wallet…'
+                          : !authenticated
+                            ? 'Sign in to pay with wallet'
+                            : !walletAddress
+                              ? 'Preparing wallet…'
+                              : `Pay $${Number(invoice.amountUsdc).toFixed(2)} USDC with wallet`}
+                      </button>
+                      {payError && <p className="mt-2 text-xs text-red-500">{payError}</p>}
+                      {paySignature && (
+                        <p className="mt-2 break-all text-xs text-green-700">
+                          Payment sent: {paySignature.slice(0, 16)}…
+                        </p>
+                      )}
+                    </div>
+
                     {invoice.solanaPayUrl ? (
                       <>
-                        <div className="mt-6 inline-flex">
+                        <div className="relative my-5 flex items-center justify-center">
+                          <span className="text-[11px] uppercase tracking-wider text-gray-400">or scan with any Solana wallet</span>
+                        </div>
+                        <div className="inline-flex">
                           <QrCode data={invoice.solanaPayUrl} size={228} />
                         </div>
                         <p className="mt-3 text-sm text-gray-500">Scan with any Solana wallet</p>
 
                         <a
                           href={invoice.solanaPayUrl}
-                          className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 bg-[#166534] text-base font-medium text-white transition-colors hover:bg-[#14532d]"
+                          className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 border border-[#166534] bg-white text-base font-medium text-[#166534] transition-colors hover:bg-green-50"
                         >
                           <Wallet size={18} strokeWidth={2} /> Open in wallet
                         </a>

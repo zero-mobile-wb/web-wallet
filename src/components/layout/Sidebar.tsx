@@ -77,7 +77,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
   { id: 'offramp', label: 'Offramp', icon: ArrowDownCircle },
   { id: 'send-naira', label: 'Send Naira', icon: CreditCard },
   { id: 'receive', label: 'Receive USDC', icon: RefreshCw },
-  { id: 'airtime', label: 'Buy Airtime', icon: Phone },
+  { id: 'airtime', label: 'Bill Payment', icon: Phone },
 ]
 
   const loadBalance = useCallback(() => {
@@ -139,7 +139,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
             const Icon = item.icon
             const isWallet =
               location.pathname === '/wallet' ||
-              location.pathname === '/airtime' ||
+              location.pathname === '/bills' ||
               location.pathname === '/receive'
             return (
               <div key={item.href} className="space-y-1">
@@ -169,7 +169,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
                           onClick={(e) => {
                             e.stopPropagation()
                             if (mobileOpen) onMobileClose()
-                          if (a.id === 'airtime') navigate('/airtime')
+                          if (a.id === 'airtime') navigate('/bills')
                           else if (a.id === 'receive') navigate('/receive')
                           else navigate(`/wallet?action=${a.id}`, { replace: true })
                           }}

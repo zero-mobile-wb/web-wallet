@@ -16,13 +16,14 @@ import {
   DEPOSIT_FOR_BURN_ABI,
   ERC20_APPROVE_ABI,
   ERC20_ALLOWANCE_ABI,
+  RECEIVE_MESSAGE_ABI,
 } from '../services/cctp'
 import { env } from '../lib/env'
 import solanaLogo from '../assets/chains/solana.svg'
 import baseLogo from '../assets/chains/base.svg'
 import stellarLogo from '../assets/chains/stellar.svg'
 import { encodeFunctionData } from 'viem'
-import { PublicKey, Connection, Transaction, TransactionInstruction, SystemProgram } from '@solana/web3.js'
+import { PublicKey, Connection, Transaction, TransactionInstruction, SystemProgram, Keypair } from '@solana/web3.js'
 import { createAssociatedTokenAccountInstruction } from '@solana/spl-token'
 import {
   Contract,
@@ -75,6 +76,44 @@ const INITIAL_CHAINS: Record<'solana' | 'base' | 'stellar', Omit<ChainInfo, 'qrR
 
 const chainIds = ['solana', 'base', 'stellar'] as const
 
+// Solana CCTP v2 Anchor discriminators (from Circle's official quickstart)
+const DIRECT_MINT_DISCRIMINATOR = Buffer.from([215, 60, 61, 46, 114, 55, 128, 176])
+const DIRECT_MINT_WITH_HOOK_DISCRIMINATOR = Buffer.from([111, 245, 62, 131, 204, 108, 223, 155])
+const SOLANA_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const STELLAR_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+
+// Stellar CctpForwarder hook data: 24 reserved bytes, u32 BE version, u32 BE
+// recipient length, then the recipient strkey as UTF-8 (from Circle's docs).
+function buildCctpForwarderHookData(forwardRecipientStrkey: string): Buffer {
+  const valid = StrKey.isValidEd25519PublicKey(forwardRecipientStrkey)
+    || StrKey.isValidContract(forwardRecipientStrkey)
+    || StrKey.isValidMed25519PublicKey(forwardRecipientStrkey)
+  if (!valid) throw new Error(`Invalid Stellar recipient: ${forwardRecipientStrkey}`)
+  const recipientBytes = Buffer.from(forwardRecipientStrkey, 'utf8')
+  const hookData = Buffer.alloc(32 + recipientBytes.length)
+  hookData.writeUInt32BE(0, 24)
+  hookData.writeUInt32BE(recipientBytes.length, 28)
+  recipientBytes.copy(hookData, 32)
+  return hookData
+}
+
+async function fetchSolanaUsdcBalance(address: string): Promise<number> {
+  try {
+    const connection = new Connection(env.rpcFastUrl, 'confirmed')
+    const ata = new PublicKey(solanaApi.getAssociatedTokenAddress(address))
+    const res = await connection.getTokenAccountBalance(ata)
+    return Number(res.value.uiAmountString ?? res.value.uiAmount ?? 0)
+  } catch {
+    try {
+      const balances = await solanaApi.getTokenBalances(address)
+      const usdc = balances.find((b) => b.symbol === 'USDC' || b.mint === env.solanaUsdcMint)
+      return usdc?.amount ?? 0
+    } catch {
+      return 0
+    }
+  }
+}
+
 export default function ReceivePage() {
   const { user: realPrivyUser, login } = usePrivy()
   const { getBaseWallet, getStellarKeypair, signBaseTransaction, signSolanaTransaction } = usePrivyChains()
@@ -97,6 +136,10 @@ export default function ReceivePage() {
   const [bridgeAmount, setBridgeAmount] = useState(0)
   const [bridgeTx, setBridgeTx] = useState('')
   const [selectedBridgeChain, setSelectedBridgeChain] = useState<'base' | 'stellar'>('base')
+  const [bridgeDirection, setBridgeDirection] = useState<'to-solana' | 'from-solana'>('to-solana')
+  const [selectedDestinationChain, setSelectedDestinationChain] = useState<'base' | 'stellar'>('base')
+  const [solanaUsdcBalance, setSolanaUsdcBalance] = useState<number | null>(null)
+  const [balancesLoading, setBalancesLoading] = useState(false)
   const [showQrPanel, setShowQrPanel] = useState<'solana' | 'base' | 'stellar' | null>(null)
   const [bridgeError, setBridgeError] = useState<string | null>(null)
 
@@ -119,6 +162,16 @@ export default function ReceivePage() {
     }
     setChains((prev) => ({ ...prev, solana: { ...prev.solana, address: solanaAddress, ready: Boolean(solanaAddress) } }))
   }, [getBaseWallet, getStellarKeypair, loggedIn, solanaAddress])
+
+  // Load the Solana USDC balance when bridging out of Solana.
+  useEffect(() => {
+    if (!chains.solana.ready || !chains.solana.address || bridgeDirection !== 'from-solana') return
+    let cancelled = false
+    fetchSolanaUsdcBalance(chains.solana.address).then((bal) => {
+      if (!cancelled) setSolanaUsdcBalance(bal)
+    })
+    return () => { cancelled = true }
+  }, [chains.solana.ready, chains.solana.address, bridgeDirection])
 
   const generateQR = useCallback((chainId: 'solana' | 'base' | 'stellar', address: string) => {
     if (qrGeneratedRef.current[chainId]) return
@@ -191,6 +244,10 @@ export default function ReceivePage() {
           balance = await getStellarUsdcBalance(chains.stellar.address)
         }
         if (balance && balance > 0) {
+          setChains((prev) => ({
+            ...prev,
+            [chainId]: { ...prev[chainId], balance: String(balance) },
+          }))
           setWatchStatus((prev) => ({ ...prev, [chainId]: 'deposit-detected' }))
           setBridgeAmount(balance)
           setSelectedBridgeChain(chainId)
@@ -213,26 +270,45 @@ export default function ReceivePage() {
   }, [showQrPanel])
 
   const initiateBridge = useCallback(async () => {
-    if (!chains[selectedBridgeChain].ready || watchStatus[selectedBridgeChain] !== 'deposit-detected') return
-    
+    if (bridgeStatus === 'bridging' || bridgeStatus === 'attesting') return
+    if (bridgeDirection === 'to-solana') {
+      if (!chains[selectedBridgeChain].ready || watchStatus[selectedBridgeChain] !== 'deposit-detected') return
+    }
+
     setBridgeStatus('bridging')
     setBridgeError(null)
     setBridgeTx('')
-    
+
     try {
-      if (selectedBridgeChain === 'base') {
-        await bridgeBaseUSDC(bridgeAmount)
+      if (bridgeDirection === 'from-solana') {
+        if (!chains.solana.ready) throw new Error('Connect your Solana wallet first.')
+        if (!chains[selectedDestinationChain].ready) {
+          throw new Error(`${CHAIN_CONFIG[selectedDestinationChain].label} wallet is not connected.`)
+        }
+        if (!(bridgeAmount > 0)) throw new Error('Enter an amount to bridge.')
+        if (selectedDestinationChain === 'base') {
+          await bridgeSolanaToBase(bridgeAmount)
+        } else {
+          await bridgeSolanaToStellar(bridgeAmount)
+        }
       } else {
-        await bridgeStellarUSDC(bridgeAmount)
+        if (selectedBridgeChain === 'base') {
+          await bridgeBaseUSDC(bridgeAmount)
+        } else {
+          await bridgeStellarUSDC(bridgeAmount)
+        }
+        setWatchStatus((prev) => ({ ...prev, [selectedBridgeChain]: 'idle' }))
       }
       setBridgeStatus('arrived')
-      setWatchStatus((prev) => ({ ...prev, [selectedBridgeChain]: 'idle' }))
+      if (bridgeDirection === 'from-solana') {
+        setSolanaUsdcBalance((prev) => (prev != null ? Math.max(0, prev - bridgeAmount) : prev))
+      }
     } catch (e: any) {
       setBridgeStatus('error')
       setBridgeError(e.message || 'Bridge failed. Please try again.')
       console.error('[Receive] Bridge failed:', e)
     }
-  }, [selectedBridgeChain, bridgeAmount, chains, watchStatus])
+  }, [bridgeDirection, selectedDestinationChain, selectedBridgeChain, bridgeAmount, chains, watchStatus, bridgeStatus])
 
   async function baseRpc(method: string, params: any[]) {
     const res = await fetch(env.baseRpcUrl, {
@@ -425,6 +501,265 @@ export default function ReceivePage() {
     setBridgeStatus('arrived')
   }
 
+  async function burnUsdcOnSolana({
+    amount,
+    destinationDomain,
+    mintRecipient,
+    destinationCaller,
+    hookData,
+  }: {
+    amount: number
+    destinationDomain: number
+    mintRecipient: Buffer
+    destinationCaller: Buffer
+    hookData?: Buffer
+  }): Promise<string> {
+    if (!chains.solana.address) throw new Error('No Solana wallet available')
+    const connection = new Connection(env.rpcFastUrl, 'confirmed')
+    const owner = new PublicKey(chains.solana.address)
+    const usdcMint = new PublicKey(env.solanaUsdcMint)
+    const tokenMessengerProgram = new PublicKey(env.solanaTokenMessengerMinter)
+    const messageTransmitterProgram = new PublicKey(env.solanaMessageTransmitter)
+
+    const transferAmount = BigInt(Math.floor(amount * 1e6))
+    if (transferAmount <= 0n) throw new Error('Amount must be greater than 0')
+
+    if (mintRecipient.length !== 32) throw new Error('mintRecipient must be 32 bytes')
+    if (destinationCaller.length !== 32) throw new Error('destinationCaller must be 32 bytes')
+
+    const senderUsdcAccount = new PublicKey(solanaApi.getAssociatedTokenAddress(chains.solana.address))
+    const usdcBalanceRes = await connection.getTokenAccountBalance(senderUsdcAccount).catch(() => null)
+    const usdcBalance = usdcBalanceRes ? Number(usdcBalanceRes.value.uiAmountString ?? usdcBalanceRes.value.uiAmount ?? 0) : 0
+    if (usdcBalance + 1e-9 < amount) {
+      throw new Error(`Insufficient USDC in your Solana wallet. Available: ${usdcBalance.toFixed(2)} USDC.`)
+    }
+    const solBalance = await connection.getBalance(owner).catch(() => 0)
+    if (solBalance < 3_500_000) {
+      throw new Error('You need about 0.004 SOL in your Solana wallet for the CCTP burn account rent and network fee.')
+    }
+
+    const { maxFee, minFinalityThreshold } = await selectCctpTransferParams(
+      CCTP_DOMAIN.Solana, destinationDomain, transferAmount
+    )
+
+    const [senderAuthorityPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from('sender_authority')],
+      tokenMessengerProgram
+    )
+    const [denylistPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from('denylist_account'), owner.toBuffer()],
+      tokenMessengerProgram
+    )
+    const [messageTransmitter] = PublicKey.findProgramAddressSync(
+      [Buffer.from('message_transmitter')],
+      messageTransmitterProgram
+    )
+    const [tokenMessenger] = PublicKey.findProgramAddressSync(
+      [Buffer.from('token_messenger')],
+      tokenMessengerProgram
+    )
+    const [remoteTokenMessenger] = PublicKey.findProgramAddressSync(
+      [Buffer.from('remote_token_messenger'), Buffer.from(String(destinationDomain), 'utf8')],
+      tokenMessengerProgram
+    )
+    const [tokenMinter] = PublicKey.findProgramAddressSync(
+      [Buffer.from('token_minter')],
+      tokenMessengerProgram
+    )
+    const [localToken] = PublicKey.findProgramAddressSync(
+      [Buffer.from('local_token'), usdcMint.toBuffer()],
+      tokenMessengerProgram
+    )
+    const [eventAuthority] = PublicKey.findProgramAddressSync(
+      [Buffer.from('__event_authority')],
+      tokenMessengerProgram
+    )
+    const [messageTransmitterEventAuthority] = PublicKey.findProgramAddressSync(
+      [Buffer.from('__event_authority')],
+      messageTransmitterProgram
+    )
+    const messageSentEventAccount = Keypair.generate()
+
+    const amountBuffer = Buffer.alloc(8)
+    amountBuffer.writeBigUInt64LE(transferAmount)
+    const domainBuffer = Buffer.alloc(4)
+    domainBuffer.writeUInt32LE(destinationDomain)
+    const maxFeeBuffer = Buffer.alloc(8)
+    maxFeeBuffer.writeBigUInt64LE(maxFee)
+    const finalityBuffer = Buffer.alloc(4)
+    finalityBuffer.writeUInt32LE(minFinalityThreshold)
+
+    const parts: Buffer[] = [
+      hookData ? DIRECT_MINT_WITH_HOOK_DISCRIMINATOR : DIRECT_MINT_DISCRIMINATOR,
+      amountBuffer,
+      domainBuffer,
+      mintRecipient,
+      destinationCaller,
+      maxFeeBuffer,
+      finalityBuffer,
+    ]
+    if (hookData) {
+      const hookLenBuffer = Buffer.alloc(4)
+      hookLenBuffer.writeUInt32LE(hookData.length)
+      parts.push(hookLenBuffer, hookData)
+    }
+
+    const instruction = new TransactionInstruction({
+      programId: tokenMessengerProgram,
+      data: Buffer.concat(parts),
+      keys: [
+        { pubkey: owner, isSigner: true, isWritable: true },
+        { pubkey: owner, isSigner: true, isWritable: true },
+        { pubkey: senderAuthorityPda, isSigner: false, isWritable: false },
+        { pubkey: senderUsdcAccount, isSigner: false, isWritable: true },
+        { pubkey: denylistPda, isSigner: false, isWritable: false },
+        { pubkey: messageTransmitter, isSigner: false, isWritable: true },
+        { pubkey: tokenMessenger, isSigner: false, isWritable: false },
+        { pubkey: remoteTokenMessenger, isSigner: false, isWritable: false },
+        { pubkey: tokenMinter, isSigner: false, isWritable: false },
+        { pubkey: localToken, isSigner: false, isWritable: true },
+        { pubkey: usdcMint, isSigner: false, isWritable: true },
+        { pubkey: messageSentEventAccount.publicKey, isSigner: true, isWritable: true },
+        { pubkey: messageTransmitterProgram, isSigner: false, isWritable: false },
+        { pubkey: tokenMessengerProgram, isSigner: false, isWritable: false },
+        { pubkey: SOLANA_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        { pubkey: eventAuthority, isSigner: false, isWritable: false },
+        { pubkey: tokenMessengerProgram, isSigner: false, isWritable: false },
+        { pubkey: messageTransmitterEventAuthority, isSigner: false, isWritable: false },
+        { pubkey: messageTransmitterProgram, isSigner: false, isWritable: false },
+      ],
+    })
+
+    const tx = new Transaction().add(instruction)
+    tx.feePayer = owner
+    tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash
+    tx.partialSign(messageSentEventAccount)
+
+    const signed = await signSolanaTransaction(tx)
+    // Some wallets drop existing partial signatures when re-serializing; make
+    // sure the MessageSent event account signature is still present.
+    try {
+      const existing = signed.signatures?.find((s: any) => s.publicKey.equals(messageSentEventAccount.publicKey))
+      const hasSig = existing?.signature?.some((b: number) => b !== 0)
+      if (!hasSig) signed.partialSign(messageSentEventAccount)
+    } catch { /* best-effort */ }
+
+    const signature = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
+    await connection.confirmTransaction(signature, 'confirmed')
+    return signature
+  }
+
+  async function bridgeSolanaToBase(amount: number) {
+    if (!chains.base.address) throw new Error('No Base wallet available')
+
+    const ethHex = await baseRpc('eth_getBalance', [chains.base.address, 'latest']).catch(() => null)
+    if (ethHex != null && BigInt(ethHex) === 0n) {
+      throw new Error(`You need some ETH on Base (${chains.base.address}) to pay the receive transaction.`)
+    }
+
+    const mintRecipient = Buffer.from(evmAddressToBytes32(chains.base.address).slice(2), 'hex')
+    const destinationCaller = Buffer.alloc(32)
+    const sig = await burnUsdcOnSolana({
+      amount,
+      destinationDomain: CCTP_DOMAIN.Base,
+      mintRecipient,
+      destinationCaller,
+    })
+    setBridgeTx(sig)
+    setBridgeStatus('attesting')
+
+    const attestation = await pollAttestation(CCTP_DOMAIN.Solana, sig)
+    if (!attestation?.message || !attestation?.attestation) {
+      throw new Error('Circle attestation is missing message data')
+    }
+
+    const receiveRes = await signBaseTransaction({
+      to: env.baseMessageTransmitter as `0x${string}`,
+      data: encodeFunctionData({
+        abi: RECEIVE_MESSAGE_ABI,
+        functionName: 'receiveMessage',
+        args: [
+          attestation.message as `0x${string}`,
+          attestation.attestation as `0x${string}`,
+        ],
+      }),
+    })
+    await waitForBaseTx(extractTxHash(receiveRes))
+    // Refresh the Base balance immediately after the mint lands.
+    const freshBase = await getBaseUsdcBalance(chains.base.address).catch(() => null)
+    if (freshBase != null) {
+      setChains((prev) => ({ ...prev, base: { ...prev.base, balance: String(freshBase) } }))
+    }
+    const freshSol = await fetchSolanaUsdcBalance(chains.solana.address).catch(() => null)
+    if (freshSol != null) {
+      setChains((prev) => ({ ...prev, solana: { ...prev.solana, balance: String(freshSol) } }))
+    }
+    setBridgeStatus('arrived')
+  }
+
+  async function bridgeSolanaToStellar(amount: number) {
+    const stellarKp = getStellarKeypair()
+    const stellarAddress = stellarKp?.publicKey() || chains.stellar.address
+    if (!stellarKp || !stellarAddress) throw new Error('No Stellar wallet available')
+
+    // Stellar accounts need to exist, hold XLM for the Soroban fee, and have a
+    // Circle USDC trustline before the forwarder can deliver minted USDC.
+    const accRes = await fetch(`${env.stellarHorizonUrl}/accounts/${stellarAddress}`)
+    if (!accRes.ok) {
+      throw new Error(`Activate your Stellar account first: send a little XLM to ${stellarAddress} and add a USDC trustline.`)
+    }
+    const accData = await accRes.json().catch(() => ({}))
+    const native = (accData.balances || []).find((b: any) => b.asset_type === 'native')
+    if (!native || Number(native.balance) <= 1) {
+      throw new Error(`Add XLM to your Stellar account (${stellarAddress}) to pay the mint transaction fee.`)
+    }
+    const usdcTrustline = (accData.balances || []).find(
+      (b: any) => b.asset_code === 'USDC' && b.asset_issuer === STELLAR_USDC_ISSUER
+    )
+    if (!usdcTrustline) {
+      throw new Error(`Add a USDC trustline to your Stellar account (${stellarAddress}) before bridging to Stellar.`)
+    }
+
+    // Stellar recipients must go through CctpForwarder; pass it as both
+    // mintRecipient and destinationCaller, then put the user's Stellar address
+    // in the forwarding hook data.
+    const forwarderBytes = Buffer.from(StrKey.decodeContract(env.stellarCctpForwarder))
+    const hookData = buildCctpForwarderHookData(stellarAddress)
+
+    const sig = await burnUsdcOnSolana({
+      amount,
+      destinationDomain: CCTP_DOMAIN.Stellar,
+      mintRecipient: forwarderBytes,
+      destinationCaller: forwarderBytes,
+      hookData,
+    })
+    setBridgeTx(sig)
+    setBridgeStatus('attesting')
+
+    const attestation = await pollAttestation(CCTP_DOMAIN.Solana, sig)
+    if (!attestation?.message || !attestation?.attestation) {
+      throw new Error('Circle attestation is missing message data')
+    }
+
+    const server = new rpc.Server(env.stellarRpcUrl)
+    const messageBytes = Buffer.from(String(attestation.message).replace(/^0x/, ''), 'hex')
+    const attestationBytes = Buffer.from(String(attestation.attestation).replace(/^0x/, ''), 'hex')
+    await submitStellarContractCall(server, stellarKp, env.stellarCctpForwarder, 'mint_and_forward', [
+      xdr.ScVal.scvBytes(messageBytes),
+      xdr.ScVal.scvBytes(attestationBytes),
+    ])
+    const freshStellar = await getStellarUsdcBalance(stellarAddress).catch(() => null)
+    if (freshStellar != null) {
+      setChains((prev) => ({ ...prev, stellar: { ...prev.stellar, balance: String(freshStellar) } }))
+    }
+    const freshSol = await fetchSolanaUsdcBalance(chains.solana.address).catch(() => null)
+    if (freshSol != null) {
+      setChains((prev) => ({ ...prev, solana: { ...prev.solana, balance: String(freshSol) } }))
+    }
+    setBridgeStatus('arrived')
+  }
+
   async function mintOnSolana(
     remoteDomain: number,
     messageHex: `0x${string}`,
@@ -599,6 +934,63 @@ export default function ReceivePage() {
     } catch { return 0 }
   }, [])
 
+  const refreshChainBalances = useCallback(async () => {
+    const { solana, base, stellar } = chains
+    setBalancesLoading(true)
+    try {
+      const [solBal, baseBal, stellarBal] = await Promise.all([
+        solana.address ? fetchSolanaUsdcBalance(solana.address) : Promise.resolve(0),
+        base.address ? getBaseUsdcBalance(base.address) : Promise.resolve(0),
+        stellar.address ? getStellarUsdcBalance(stellar.address) : Promise.resolve(0),
+      ])
+      setChains((prev) => ({
+        ...prev,
+        solana: { ...prev.solana, balance: String(solBal) },
+        base: { ...prev.base, balance: String(baseBal) },
+        stellar: { ...prev.stellar, balance: String(stellarBal) },
+      }))
+      if (bridgeDirection === 'from-solana') setSolanaUsdcBalance(solBal)
+    } finally {
+      setBalancesLoading(false)
+    }
+  }, [chains.solana.address, chains.base.address, chains.stellar.address, bridgeDirection, getBaseUsdcBalance, getStellarUsdcBalance])
+
+  useEffect(() => {
+    if (!loggedIn) return
+    refreshChainBalances()
+    const interval = setInterval(refreshChainBalances, 15000)
+    const onFocus = () => refreshChainBalances()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [loggedIn, refreshChainBalances])
+
+  useEffect(() => {
+    if (bridgeStatus === 'arrived') refreshChainBalances()
+  }, [bridgeStatus, refreshChainBalances])
+
+  const bridgeSourceLabel = bridgeDirection === 'from-solana' ? 'Solana' : CHAIN_CONFIG[selectedBridgeChain].label
+  const bridgeDestinationLabel = bridgeDirection === 'from-solana' ? CHAIN_CONFIG[selectedDestinationChain].label : 'Solana'
+  const bridgeDisabled = bridgeDirection === 'from-solana'
+    ? (
+        !chains.solana.ready ||
+        !chains[selectedDestinationChain].ready ||
+        !(bridgeAmount > 0) ||
+        (solanaUsdcBalance != null && bridgeAmount > solanaUsdcBalance) ||
+        bridgeStatus === 'bridging' ||
+        bridgeStatus === 'attesting' ||
+        bridgeStatus === 'arrived'
+      )
+    : (
+        !chains[selectedBridgeChain].ready ||
+        watchStatus[selectedBridgeChain] !== 'deposit-detected' ||
+        bridgeStatus === 'bridging' ||
+        bridgeStatus === 'attesting' ||
+        bridgeStatus === 'arrived'
+      )
+
   if (!loggedIn) {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center py-24">
@@ -626,7 +1018,7 @@ export default function ReceivePage() {
           <div>
             <h1 className="text-2xl font-bold text-black">Receive money</h1>
             <p className="text-sm text-gray-500 mt-1">
-              Share your address. USDC sent from Base or Stellar arrives in your Solana wallet via Circle CCTP.
+              Share your address or bridge USDC between Solana, Base, and Stellar via Circle CCTP.
             </p>
           </div>
         </div>
@@ -634,8 +1026,18 @@ export default function ReceivePage() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-6 items-start">
           {/* LEFT: Supported chains table */}
           <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
               <h3 className="text-lg font-bold text-black">Supported chains</h3>
+              <button
+                type="button"
+                onClick={() => refreshChainBalances()}
+                disabled={balancesLoading}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-black transition-colors disabled:opacity-60"
+                title="Refresh balances"
+              >
+                <RotateCcw size={13} strokeWidth={2} className={balancesLoading ? 'animate-spin' : ''} />
+                Refresh
+              </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full">
@@ -779,65 +1181,148 @@ export default function ReceivePage() {
 
             {/* Bridge Panel - always visible at bottom right */}
             <div className="bg-white border border-gray-200 rounded-2xl p-6">
-              <h3 className="text-lg font-bold text-black mb-4">Bridge to Solana</h3>
-              <p className="text-sm text-gray-500 mb-6">
-                Select the source chain, deposit USDC, then bridge to your Solana wallet.
+              <h3 className="text-lg font-bold text-black mb-4">Bridge USDC</h3>
+              <p className="text-sm text-gray-500 mb-4">
+                {bridgeDirection === 'to-solana'
+                  ? 'Select the source chain, deposit USDC, then bridge to your Solana wallet.'
+                  : 'Move USDC from your Solana wallet to your Base or Stellar wallet via Circle CCTP.'}
               </p>
+
+              <div className="grid grid-cols-2 gap-2 mb-5 rounded-xl bg-gray-50 p-1">
+                {([
+                  { id: 'to-solana', label: 'To Solana' },
+                  { id: 'from-solana', label: 'From Solana' },
+                ] as const).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    disabled={bridgeStatus === 'bridging' || bridgeStatus === 'attesting'}
+                    onClick={() => {
+                      if (d.id === bridgeDirection) return
+                      setBridgeDirection(d.id)
+                      setBridgeStatus('idle')
+                      setBridgeError(null)
+                      setBridgeTx('')
+                      setBridgeAmount(0)
+                    }}
+                    className={`py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
+                      bridgeDirection === d.id
+                        ? 'bg-white text-black shadow-sm border border-gray-200'
+                        : 'text-gray-500 hover:text-black'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
 
               <div className="space-y-4">
                 {/* Chain Selector */}
-                <div>
-                  <label className="text-xs font-semibold text-gray-700 mb-2 block">Source Chain</label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {(['base', 'stellar'] as const).map((chainId) => {
-                      const chain = chains[chainId]
-                      const status = watchStatus[chainId]
-                      const isSelected = selectedBridgeChain === chainId
-                      const isReady = chain.ready
-                      
-                      return (
-                        <button
-                          key={chainId}
-                          onClick={() => {
-                            if (isReady) {
-                              setSelectedBridgeChain(chainId)
-                              if (status === 'idle') setShowQrPanel(chainId)
-                            }
-                          }}
-                          disabled={!isReady}
-                          className={`relative p-4 rounded-xl border-2 transition-all duration-200 flex flex-col items-center gap-2 ${
-                            !isReady
-                              ? 'border-gray-200 bg-gray-50 cursor-not-allowed opacity-60'
-                              : isSelected
-                              ? 'border-black bg-gray-50'
-                              : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
-                          }`}
-                        >
-                          <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
-                            <img
-                              src={chain.logoUrl}
-                              alt={chain.label}
-                              className="w-full h-full object-contain p-1.5"
-                            />
-                          </div>
-                          <span className="text-sm font-medium text-black">{chain.label}</span>
-                          <span className={`text-xs ${
-                            status === 'watching' ? 'text-blue-600' :
-                            status === 'deposit-detected' ? 'text-green-600' :
-                            'text-gray-400'
-                          }`}>
-                            {status === 'watching' ? 'Watching…' : status === 'deposit-detected' ? 'Ready' : 'Idle'}
-                          </span>
-                          {isSelected && (
-                            <div className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-black flex items-center justify-center">
-                              <CheckCircle size={10} strokeWidth={3} className="text-white" />
+                {bridgeDirection === 'to-solana' ? (
+                  <div>
+                    <label className="text-xs font-semibold text-gray-700 mb-2 block">Source Chain</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      {(['base', 'stellar'] as const).map((chainId) => {
+                        const chain = chains[chainId]
+                        const status = watchStatus[chainId]
+                        const isSelected = selectedBridgeChain === chainId
+                        const isReady = chain.ready
+                        
+                        return (
+                          <button
+                            key={chainId}
+                            onClick={() => {
+                              if (isReady) {
+                                setSelectedBridgeChain(chainId)
+                                if (status === 'idle') setShowQrPanel(chainId)
+                              }
+                            }}
+                            disabled={!isReady}
+                            className={`relative p-4 rounded-xl border-2 transition-all duration-200 flex flex-col items-center gap-2 ${
+                              !isReady
+                                ? 'border-gray-200 bg-gray-50 cursor-not-allowed opacity-60'
+                                : isSelected
+                                ? 'border-black bg-gray-50'
+                                : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
+                              <img
+                                src={chain.logoUrl}
+                                alt={chain.label}
+                                className="w-full h-full object-contain p-1.5"
+                              />
                             </div>
-                          )}
-                        </button>
-                      )
-                    })}
+                            <span className="text-sm font-medium text-black">{chain.label}</span>
+                            <span className={`text-xs ${
+                              status === 'watching' ? 'text-blue-600' :
+                              status === 'deposit-detected' ? 'text-green-600' :
+                              'text-gray-400'
+                            }`}>
+                              {status === 'watching' ? 'Watching…' : status === 'deposit-detected' ? 'Ready' : 'Idle'}
+                            </span>
+                            {isSelected && (
+                              <div className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-black flex items-center justify-center">
+                                <CheckCircle size={10} strokeWidth={3} className="text-white" />
+                              </div>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <label className="text-xs font-semibold text-gray-700 mb-2 block">Destination Chain</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      {(['base', 'stellar'] as const).map((chainId) => {
+                        const chain = chains[chainId]
+                        const isSelected = selectedDestinationChain === chainId
+                        const isReady = chain.ready
+
+                        return (
+                          <button
+                            key={chainId}
+                            type="button"
+                            onClick={() => { if (isReady) setSelectedDestinationChain(chainId) }}
+                            disabled={!isReady}
+                            className={`relative p-4 rounded-xl border-2 transition-all duration-200 flex flex-col items-center gap-2 ${
+                              !isReady
+                                ? 'border-gray-200 bg-gray-50 cursor-not-allowed opacity-60'
+                                : isSelected
+                                ? 'border-black bg-gray-50'
+                                : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white border border-gray-200 overflow-hidden">
+                              <img
+                                src={chain.logoUrl}
+                                alt={chain.label}
+                                className="w-full h-full object-contain p-1.5"
+                              />
+                            </div>
+                            <span className="text-sm font-medium text-black">{chain.label}</span>
+                            <span className="text-xs text-gray-400">
+                              {isReady
+                                ? (chain.address ? `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}` : 'Ready')
+                                : 'Not connected'}
+                            </span>
+                            {isSelected && (
+                              <div className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-black flex items-center justify-center">
+                                <CheckCircle size={10} strokeWidth={3} className="text-white" />
+                              </div>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {selectedDestinationChain === 'stellar' && (
+                      <p className="text-[11px] text-amber-600 mt-2 leading-relaxed">
+                        Stellar destination requires XLM for the mint fee and a Circle USDC trustline on your Stellar account.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Amount Input */}
                 <div>
@@ -853,27 +1338,32 @@ export default function ReceivePage() {
                     />
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
                   </div>
-                  {watchStatus[selectedBridgeChain] === 'deposit-detected' && (
+                  {bridgeDirection === 'from-solana' ? (
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <p className="text-xs text-gray-500">
+                        Available in Solana: {solanaUsdcBalance == null ? '…' : `${solanaUsdcBalance.toFixed(2)} USDC`}
+                      </p>
+                      {solanaUsdcBalance != null && solanaUsdcBalance > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setBridgeAmount(solanaUsdcBalance)}
+                          className="text-xs font-medium text-black hover:underline"
+                        >
+                          Use max
+                        </button>
+                      )}
+                    </div>
+                  ) : watchStatus[selectedBridgeChain] === 'deposit-detected' ? (
                     <p className="text-xs text-green-600 mt-1">Detected: {bridgeAmount.toFixed(4)} USDC</p>
-                  )}
+                  ) : null}
                 </div>
 
                 {/* Bridge Button */}
                 <button
-                  disabled={
-                    !chains[selectedBridgeChain].ready || 
-                    watchStatus[selectedBridgeChain] !== 'deposit-detected' ||
-                    bridgeStatus === 'bridging' ||
-                    bridgeStatus === 'attesting' ||
-                    bridgeStatus === 'arrived'
-                  }
+                  disabled={bridgeDisabled}
                   onClick={initiateBridge}
                   className={`w-full py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all duration-200 ${
-                    !chains[selectedBridgeChain].ready
-                      ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-                      : watchStatus[selectedBridgeChain] !== 'deposit-detected'
-                      ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-                      : bridgeStatus === 'bridging' || bridgeStatus === 'attesting' || bridgeStatus === 'arrived'
+                    bridgeDisabled
                       ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
                       : 'bg-black text-white hover:bg-gray-900 border border-gray-200 shadow-sm'
                   }`}
@@ -885,7 +1375,7 @@ export default function ReceivePage() {
                     {bridgeStatus === 'bridging' ? 'Bridging…' : 
                      bridgeStatus === 'attesting' ? 'Waiting for attestation…' :
                      bridgeStatus === 'arrived' ? 'Arrived!' :
-                     `Bridge ${bridgeAmount.toFixed(4)} USDC from ${CHAIN_CONFIG[selectedBridgeChain].label} → Solana`}
+                     `Bridge ${bridgeAmount.toFixed(4)} USDC from ${bridgeSourceLabel} → ${bridgeDestinationLabel}`}
                   </span>
                 </button>
 
@@ -893,7 +1383,7 @@ export default function ReceivePage() {
                 {bridgeStatus === 'bridging' && (
                   <div className="p-3 rounded-lg bg-blue-50 border border-blue-100 flex items-center gap-3">
                     <Loader2 size={16} strokeWidth={2} className="text-blue-600 animate-spin" />
-                    <span className="text-sm text-blue-700">Burning USDC on {CHAIN_CONFIG[selectedBridgeChain].label} via Circle CCTP…</span>
+                    <span className="text-sm text-blue-700">Burning USDC on {bridgeSourceLabel} via Circle CCTP…</span>
                   </div>
                 )}
                 {bridgeStatus === 'attesting' && (
@@ -905,7 +1395,7 @@ export default function ReceivePage() {
                 {bridgeStatus === 'arrived' && (
                   <div className="p-3 rounded-lg bg-green-50 border border-green-100 flex items-center gap-3">
                     <CheckCircle size={16} strokeWidth={2} className="text-green-600" />
-                    <span className="text-sm text-green-700">USDC arrived in your Solana wallet!</span>
+                    <span className="text-sm text-green-700">USDC arrived in your {bridgeDestinationLabel} wallet!</span>
                   </div>
                 )}
                 {bridgeStatus === 'error' && bridgeError && (
@@ -924,13 +1414,23 @@ export default function ReceivePage() {
 
               <div className="mt-6 pt-6 border-t border-gray-200">
                 <p className="text-xs font-medium text-gray-700 mb-2">How it works</p>
-                <ol className="text-xs text-gray-500 space-y-2 list-decimal pl-6">
-                  <li>Select Base or Stellar as source chain.</li>
-                  <li>Deposit USDC to the address shown (QR code opens automatically).</li>
-                  <li>Click "Watch" to detect the deposit automatically.</li>
-                  <li>Once detected, click "Bridge" to sign the CCTP burn.</li>
-                  <li>Circle attests and mints native USDC to your Solana wallet.</li>
-                </ol>
+                {bridgeDirection === 'to-solana' ? (
+                  <ol className="text-xs text-gray-500 space-y-2 list-decimal pl-6">
+                    <li>Select Base or Stellar as source chain.</li>
+                    <li>Deposit USDC to the address shown (QR code opens automatically).</li>
+                    <li>Click "Watch" to detect the deposit automatically.</li>
+                    <li>Once detected, click "Bridge" to sign the CCTP burn.</li>
+                    <li>Circle attests and mints native USDC to your Solana wallet.</li>
+                  </ol>
+                ) : (
+                  <ol className="text-xs text-gray-500 space-y-2 list-decimal pl-6">
+                    <li>Select Base or Stellar as destination.</li>
+                    <li>Enter the USDC amount to move from your Solana wallet.</li>
+                    <li>Sign the CCTP burn from your Solana wallet.</li>
+                    <li>Circle attests and mints USDC to your {bridgeDestinationLabel} wallet.</li>
+                    <li>For Stellar, keep XLM and a Circle USDC trustline on that account.</li>
+                  </ol>
+                )}
               </div>
             </div>
             </div>

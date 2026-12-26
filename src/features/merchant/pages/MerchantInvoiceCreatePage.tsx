@@ -27,7 +27,6 @@ export default function MerchantInvoiceCreatePage() {
   const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
 
   const [amount, setAmount] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState<'usdc' | 'ngn'>('usdc')
   const [description, setDescription] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
@@ -67,7 +66,7 @@ export default function MerchantInvoiceCreatePage() {
 
       const res = await merchantApi.createInvoice(account.token, {
         amount: parsedAmount,
-        paymentMethod,
+        paymentMethod: 'usdc',
         customerEmail: customerEmail.trim() || undefined,
         customerName: customerName.trim() || undefined,
         metadata,
@@ -178,7 +177,7 @@ export default function MerchantInvoiceCreatePage() {
             Back to invoices
           </Link>
           <h1 className="text-2xl sm:text-3xl font-semibold text-black mb-2">Create invoice</h1>
-          <p className="text-gray-500">Charge a customer in naira. They pay with USDC on Solana via Solana Pay or by bank transfer, and the money lands in your Zero balance.</p>
+          <p className="text-gray-500">Charge a customer in naira. They pay with USDC on Solana via Solana Pay, and the money lands in your Zero balance.</p>
           <p className="text-xs text-gray-400 mt-2">Free plan: up to 20 invoices per account. Delete an invoice to free a slot.</p>
         </div>
 
@@ -197,33 +196,6 @@ export default function MerchantInvoiceCreatePage() {
         </div>
 
         <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 md:p-8 space-y-6">
-          {/* Payment method */}
-          <div>
-            <span className="block text-sm font-medium text-gray-700 mb-2">How will your customer pay?</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('usdc')}
-                className={`p-4 rounded-xl border-2 text-left transition-colors ${
-                  paymentMethod === 'usdc' ? 'border-green-600 bg-green-50' : 'border-gray-200 hover:border-gray-300'
-                }`}
-              >
-                <span className="block text-sm font-semibold text-black">USDC (Solana Pay)</span>
-                <span className="block text-xs text-gray-500 mt-1">Customer pays digital dollars on Solana straight to your wallet</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('ngn')}
-                className={`p-4 rounded-xl border-2 text-left transition-colors ${
-                  paymentMethod === 'ngn' ? 'border-green-600 bg-green-50' : 'border-gray-200 hover:border-gray-300'
-                }`}
-              >
-                <span className="block text-sm font-semibold text-black">Naira (bank transfer)</span>
-                <span className="block text-xs text-gray-500 mt-1">A dedicated bank account number is created for this invoice</span>
-              </button>
-            </div>
-          </div>
-
           {/* Amount */}
           <div>
             <label htmlFor="amount" className="block text-sm font-medium text-gray-700 mb-2">
@@ -258,16 +230,10 @@ export default function MerchantInvoiceCreatePage() {
                 </button>
               ))}
             </div>
-            {hasAmount && paymentMethod === 'usdc' && (
+            {hasAmount && (
               <div className="mt-3 p-3 rounded-lg bg-green-50 border border-green-100 text-sm text-green-800">
                 Your customer will pay <strong>{formatNaira(parsedAmount)}</strong>
-                <span className="text-green-600"> (≈ {formatUsdc(usdcPreview)})</span>. The exact USDC amount is confirmed when you create the invoice.
-              </div>
-            )}
-            {hasAmount && paymentMethod === 'ngn' && (
-              <div className="mt-3 p-3 rounded-lg bg-green-50 border border-green-100 text-sm text-green-800">
-                Your customer will transfer <strong>{formatNaira(parsedAmount)}</strong> to a dedicated account number created for this invoice.
-                Send the <strong>exact amount</strong> — deposits to that account settle this invoice only.
+                <span className="text-green-600"> (≈ {formatUsdc(usdcPreview)})</span> in USDC. The exact USDC amount is confirmed when you create the invoice.
               </div>
             )}
           </div>

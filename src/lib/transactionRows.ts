@@ -90,6 +90,14 @@ function labelFor(t: any): string {
       return direction === 'in' ? 'NGN Received (Bitnob VA)' : 'Withdrawn from Virtual Account'
     case 'onchain':
       return t.label || 'On-chain'
+    case 'airtime':
+      return 'Airtime'
+    case 'data':
+      return 'Data'
+    case 'giftcard':
+      return t.details?.productName ? `Gift Card · ${t.details.productName}` : 'Gift Card'
+    case 'electricity':
+      return t.details?.productName || 'Electricity'
     default:
       return String(t.kind || 'Transaction')
   }
@@ -110,6 +118,13 @@ export function serverTxToUnified(t: any): UnifiedTx {
     amountText = fmtNgn(t.amount)
     if (t.details?.assetAmount != null) {
       fiatText = `≈ ${fmtCrypto(t.details.assetAmount)} ${String(t.details.assetCurrency || t.asset || '').toUpperCase()}`
+    }
+  } else if (['airtime', 'data', 'giftcard', 'electricity'].includes(t.kind)) {
+    amountText = `${fmtCrypto(t.amount)} ${assetUpper(t) || 'USDC'}`
+    if (t.details?.ngnAmount != null && Number(t.details.ngnAmount) > 0) {
+      fiatText = `→ ${fmtNgn(t.details.ngnAmount)}`
+    } else if (t.details?.packageLabel || t.details?.bundle) {
+      fiatText = String(t.details.packageLabel || t.details.bundle)
     }
   } else {
     amountText = fmtNgn(t.amount)

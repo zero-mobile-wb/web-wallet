@@ -20,19 +20,22 @@ import {
   AlertTriangle,
   Loader2,
   Send,
+  Store,
 } from 'lucide-react'
 import { mapPrivyUser, usePrivyAuth } from '../lib/privy.tsx'
 import { env } from '../lib/env'
 import { useLayout } from '../lib/layout'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
+import { merchantApi } from '../features/merchant/services/merchantApi'
+import { MERCHANT_CATEGORIES, type MerchantCategory, type MerchantProfile } from '../features/merchant/types'
 
 const ZS = env.zerospendUrl.replace(/\/$/, '')
 
 const inputCls =
   'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-black focus:outline-none focus:ring-2 focus:ring-black/10'
 
-type Tab = 'account' | 'appearance' | 'notifications' | 'complete-kyc' | 'referral'
+type Tab = 'account' | 'appearance' | 'notifications' | 'complete-kyc' | 'referral' | 'merchant'
 
 function Badge({ tone, children }: { tone: 'green' | 'yellow' | 'gray'; children: ReactNode }) {
   const cls =
@@ -97,7 +100,7 @@ export default function SettingsPage() {
   const urlTab = searchParams.get('tab')
 
   useEffect(() => {
-    if (urlTab && ['account', 'appearance', 'notifications', 'complete-kyc', 'referral'].includes(urlTab)) {
+    if (urlTab && ['account', 'appearance', 'notifications', 'complete-kyc', 'referral', 'merchant'].includes(urlTab)) {
       setTab(urlTab as Tab)
     }
   }, [urlTab])
@@ -124,6 +127,76 @@ export default function SettingsPage() {
   // Referral state
   const [referralBusy, setReferralBusy] = useState(false)
   const [referralMsg, setReferralMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  // Merchant state
+  const [merchantProfile, setMerchantProfile] = useState<MerchantProfile | null>(null)
+  const [merchantLoading, setMerchantLoading] = useState(false)
+  const [merchantBusy, setMerchantBusy] = useState(false)
+  const [merchantMsg, setMerchantMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [merchantForm, setMerchantForm] = useState({
+    businessName: '',
+    category: 'other' as MerchantCategory,
+    categoryOther: '',
+    logoUrl: '',
+    address: '',
+  })
+
+  useEffect(() => {
+    if (tab !== 'merchant' || !token) return
+    let cancelled = false
+    setMerchantLoading(true)
+    merchantApi.getProfile(token)
+      .then((p) => {
+        if (cancelled) return
+        setMerchantProfile(p || null)
+        if (p) {
+          setMerchantForm({
+            businessName: p.businessName || '',
+            category: (p.category as MerchantCategory) || 'other',
+            categoryOther: p.categoryOther || '',
+            logoUrl: p.logoUrl || '',
+            address: p.mapPin?.address || '',
+          })
+        }
+      })
+      .catch(() => { if (!cancelled) setMerchantProfile(null) })
+      .finally(() => { if (!cancelled) setMerchantLoading(false) })
+    return () => { cancelled = true }
+  }, [tab, token])
+
+  const saveMerchant = async () => {
+    if (!token) return setMerchantMsg({ ok: false, text: 'Not authenticated.' })
+    if (merchantForm.businessName.trim().length < 2) {
+      return setMerchantMsg({ ok: false, text: 'Business name is required (min 2 chars).' })
+    }
+    if (merchantForm.category === 'other' && merchantForm.categoryOther.trim().length < 2) {
+      return setMerchantMsg({ ok: false, text: 'Please specify your category.' })
+    }
+    setMerchantBusy(true); setMerchantMsg(null)
+    try {
+      const mapPin = merchantForm.address.trim()
+        ? {
+            lat: merchantProfile?.mapPin?.lat || 0,
+            lng: merchantProfile?.mapPin?.lng || 0,
+            address: merchantForm.address.trim(),
+          }
+        : null
+      const res = await merchantApi.updateProfile(token, {
+        businessName: merchantForm.businessName.trim(),
+        category: merchantForm.category,
+        categoryOther: merchantForm.category === 'other' ? merchantForm.categoryOther.trim() : undefined,
+        logoUrl: merchantForm.logoUrl.trim(),
+        mapPin: mapPin as any,
+      })
+      setMerchantProfile(res.merchant)
+      try { await refetchProfile() } catch { /* best-effort */ }
+      setMerchantMsg({ ok: true, text: 'Merchant details updated.' })
+    } catch (e: any) {
+      setMerchantMsg({ ok: false, text: e?.message || 'Failed to update merchant details.' })
+    } finally {
+      setMerchantBusy(false)
+    }
+  }
 
   const copy = async (value: string, key: string) => {
     try {
@@ -297,6 +370,7 @@ export default function SettingsPage() {
 
   const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
     { id: 'account', label: 'Account', icon: <User size={15} /> },
+    { id: 'merchant', label: 'Merchant', icon: <Store size={15} /> },
     { id: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
     { id: 'notifications', label: 'Notifications', icon: <Bell size={15} /> },
     { id: 'complete-kyc', label: 'Complete KYC', icon: <Send size={15} /> },
@@ -703,6 +777,103 @@ export default function SettingsPage() {
                         {referralMsg.text}
                       </p>
                     )}
+                  </div>
+                )}
+              </Card>
+            )}
+            {tab === 'merchant' && (
+              <Card title="Merchant profile" icon={<Store size={16} />}>
+                {merchantLoading ? (
+                  <div className="flex items-center gap-2 py-8 text-sm text-gray-500">
+                    <Loader2 size={16} className="animate-spin" /> Loading merchant profile…
+                  </div>
+                ) : !merchantProfile ? (
+                  <div className="py-4 space-y-3">
+                    <p className="text-sm text-gray-500">
+                      You don’t have a merchant profile yet. Create one to start accepting USDC payments on Solana.
+                    </p>
+                    <button
+                      onClick={() => navigate('/merchant/onboarding')}
+                      className="w-full py-3 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900"
+                    >
+                      Become a Merchant
+                    </button>
+                  </div>
+                ) : (
+                  <div className="py-3 space-y-4">
+                    <div>
+                      <label className="block text-[11px] text-gray-500 uppercase tracking-wider mb-1">Business name</label>
+                      <input
+                        className={inputCls}
+                        value={merchantForm.businessName}
+                        onChange={(e) => setMerchantForm((f) => ({ ...f, businessName: e.target.value }))}
+                        placeholder="Your business name"
+                        maxLength={100}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-500 uppercase tracking-wider mb-1">Category</label>
+                      <select
+                        className={inputCls}
+                        value={merchantForm.category}
+                        onChange={(e) => setMerchantForm((f) => ({ ...f, category: e.target.value as MerchantCategory }))}
+                      >
+                        {MERCHANT_CATEGORIES.map((c) => (
+                          <option key={c.value} value={c.value}>{c.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {merchantForm.category === 'other' && (
+                      <div>
+                        <label className="block text-[11px] text-gray-500 uppercase tracking-wider mb-1">Specify category</label>
+                        <input
+                          className={inputCls}
+                          value={merchantForm.categoryOther}
+                          onChange={(e) => setMerchantForm((f) => ({ ...f, categoryOther: e.target.value }))}
+                          placeholder="e.g. Pet supplies"
+                          maxLength={50}
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-[11px] text-gray-500 uppercase tracking-wider mb-1">Logo URL</label>
+                      <input
+                        className={inputCls}
+                        value={merchantForm.logoUrl}
+                        onChange={(e) => setMerchantForm((f) => ({ ...f, logoUrl: e.target.value }))}
+                        placeholder="https://example.com/logo.png"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-500 uppercase tracking-wider mb-1">Business address</label>
+                      <input
+                        className={inputCls}
+                        value={merchantForm.address}
+                        onChange={(e) => setMerchantForm((f) => ({ ...f, address: e.target.value }))}
+                        placeholder="e.g. 12 Allen Avenue, Ikeja"
+                      />
+                    </div>
+                    {merchantMsg && (
+                      <p className={`text-xs ${merchantMsg.ok ? 'text-green-600' : 'text-red-600'}`}>
+                        {merchantMsg.text}
+                      </p>
+                    )}
+                    <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                      <button
+                        onClick={saveMerchant}
+                        disabled={merchantBusy}
+                        className="flex-1 py-3 rounded-xl bg-green-800 text-white font-medium hover:bg-green-900 disabled:opacity-60 flex items-center justify-center gap-2"
+                      >
+                        {merchantBusy ? <Loader2 size={16} className="animate-spin" /> : null}
+                        {merchantBusy ? 'Saving…' : 'Save changes'}
+                      </button>
+                      <button
+                        onClick={() => navigate('/merchant/dashboard')}
+                        className="flex-1 py-3 rounded-xl border border-gray-200 bg-white text-black font-medium hover:bg-gray-50"
+                      >
+                        Merchant dashboard
+                      </button>
+                    </div>
                   </div>
                 )}
               </Card>

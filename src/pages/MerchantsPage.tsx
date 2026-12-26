@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react'
+import { Connection, PublicKey } from '@solana/web3.js'
+import { usePrivy } from '@privy-io/react-auth'
 import {
   Search,
   Store,
@@ -16,11 +18,14 @@ import {
   Wrench,
   GraduationCap,
   LayoutGrid,
-  Delete,
   BadgeCheck,
   Wallet,
+  ScanLine,
 } from 'lucide-react'
 import { env } from '../lib/env'
+import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
+import { paySolanaPay, parseSolanaPayUrl, type ParsedSolanaPay } from '../lib/solanaPay'
+import QrScannerModal from '../components/QrScannerModal'
 
 type Merchant = {
   userId: string
@@ -445,7 +450,15 @@ function MerchantDetailsModal({ merchant, onClose }: { merchant: Merchant; onClo
     ? new Date(merchant.createdAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
     : null
 
-  const [amount, setAmount] = useState('0')
+  const { user: realPrivyUser } = usePrivy()
+  const privyUser = realPrivyUser ? mapPrivyUser(realPrivyUser) : null
+  const walletAddress = isSolanaAddress(privyUser?.walletAddress) ? privyUser!.walletAddress! : ''
+  const { signSolanaTransaction } = usePrivyChains()
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [scanned, setScanned] = useState<ParsedSolanaPay | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [payError, setPayError] = useState<string | null>(null)
+  const [paySig, setPaySig] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
@@ -461,36 +474,62 @@ function MerchantDetailsModal({ merchant, onClose }: { merchant: Merchant; onClo
     }
   }, [onClose])
 
-  const appendKey = (key: string) => {
+  const handleScan = useCallback((text: string) => {
+    setScannerOpen(false)
+    setPayError(null)
+    setPaySig(null)
     setNotice(null)
-    setAmount((prev) => {
-      if (key === '.') return prev.includes('.') ? prev : `${prev}.`
-      const [, decimals] = prev.split('.')
-      if (decimals !== undefined && decimals.length >= 2) return prev
-      if (prev.replace('.', '').length >= 9) return prev
-      return prev === '0' ? key : `${prev}${key}`
-    })
-  }
-
-  const backspace = () => {
-    setNotice(null)
-    setAmount((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)))
-  }
-
-  const numericAmount = Number(amount) || 0
-  const canPay = numericAmount > 0
-
-  const handleDemoPay = () => {
-    if (!canPay) {
-      setNotice('Enter an amount to continue.')
+    const trimmed = text.trim()
+    if (!trimmed) return
+    // Invoice/checkout link → open the payment page.
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const url = new URL(trimmed)
+        if (/\/(invoice|checkout)\/[^/]+$/.test(url.pathname)) {
+          window.location.assign(url.pathname + url.search)
+          return
+        }
+      } catch { /* fall through */ }
+    }
+    const parsed = parseSolanaPayUrl(trimmed)
+    if (!parsed) {
+      setScanned(null)
+      setNotice('That QR code is not a Solana Pay payment request.')
       return
     }
-    setNotice(`Demo preview — paying $${numericAmount.toFixed(2)} USDC from your wallet will be connected here next.`)
+    setScanned(parsed)
+  }, [])
+
+  const payScanned = async () => {
+    if (!scanned) return
+    if (!walletAddress) {
+      setPayError('No Solana wallet connected.')
+      return
+    }
+    setPaying(true)
+    setPayError(null)
+    try {
+      const connection = new Connection(env.rpcFastUrl, 'confirmed')
+      const owner = new PublicKey(walletAddress)
+      const { signature } = await paySolanaPay({
+        connection,
+        owner,
+        recipient: scanned.recipient,
+        amountUsdc: scanned.amountUsdc,
+        reference: scanned.reference,
+        signTransaction: signSolanaTransaction,
+      })
+      setPaySig(signature)
+      setScanned(null)
+    } catch (e: any) {
+      setPayError(e?.message || 'Payment failed. Please try again.')
+    } finally {
+      setPaying(false)
+    }
   }
 
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'backspace']
-
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-0 sm:p-2"
       onClick={onClose}
@@ -570,68 +609,88 @@ function MerchantDetailsModal({ merchant, onClose }: { merchant: Merchant; onClo
               </dl>
 
               <div className="mt-4 rounded-xl border border-gray-100 bg-gray-50 p-3 text-xs leading-relaxed text-gray-500">
-                Ask {name} for a Zero invoice or checkout link to complete a payment with USDC on Solana or bank transfer.
+                Ask {name} for a Zero invoice or checkout link and pay with USDC on Solana — or scan their Solana Pay QR code above.
               </div>
             </div>
 
-            {/* Demo USDC keypad */}
+            {/* Scan QR to pay */}
             <div className="rounded-2xl border border-gray-200 bg-white p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-gray-900">Pay with USDC</p>
-                  <p className="mt-0.5 text-[11px] text-gray-500">From your Solana wallet</p>
+                  <p className="mt-0.5 text-[11px] text-gray-500">Scan a Solana Pay QR code or invoice link</p>
                 </div>
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700">
-                  Demo
+                <span className="rounded-full border border-green-100 bg-green-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-green-700">
+                  Solana Pay
                 </span>
               </div>
 
-              <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-2.5 text-right">
-                <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400">Amount</p>
-                <p className="mt-0.5 text-2xl font-semibold tracking-tight text-gray-900 tabular-nums">
-                  ${amount}
-                </p>
-                <p className="text-[11px] text-gray-400">USDC</p>
-              </div>
+              {!scanned ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { setNotice(null); setPayError(null); setScannerOpen(true) }}
+                    className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-green-800 text-sm font-medium text-white transition-colors hover:bg-green-900"
+                  >
+                    <ScanLine size={17} strokeWidth={2} /> Scan QR code to pay
+                  </button>
+                  {notice && <p className="mt-2 text-center text-[11px] leading-relaxed text-amber-700">{notice}</p>}
+                  <p className="mt-2 text-center text-[11px] leading-relaxed text-gray-400">
+                    Point your camera at the merchant’s Solana Pay QR code to pay with your wallet.
+                  </p>
+                </>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  <div className="rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3 text-right">
+                    <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400">Amount</p>
+                    <p className="text-2xl font-semibold tracking-tight text-gray-900 tabular-nums">
+                      ${scanned.amountUsdc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                    </p>
+                    <p className="text-[11px] text-gray-400">USDC · Solana</p>
+                  </div>
+                  {scanned.label && (
+                    <p className="truncate text-xs text-gray-600">
+                      To: <span className="font-medium text-black">{scanned.label}</span>
+                    </p>
+                  )}
+                  <p className="break-all font-mono text-[11px] text-gray-400">{scanned.recipient}</p>
+                  <button
+                    type="button"
+                    onClick={payScanned}
+                    disabled={paying || !walletAddress}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-green-800 text-sm font-medium text-white transition-colors hover:bg-green-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Wallet size={16} strokeWidth={2} />
+                    {paying ? 'Confirm in your wallet…' : `Pay $${scanned.amountUsdc.toFixed(2)} USDC`}
+                  </button>
+                  {payError && <p className="text-center text-[11px] text-red-500">{payError}</p>}
+                  <button
+                    type="button"
+                    onClick={() => { setScanned(null); setPayError(null) }}
+                    disabled={paying}
+                    className="h-9 w-full rounded-lg border border-gray-200 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    Scan another
+                  </button>
+                </div>
+              )}
 
-              <div className="mt-3 grid grid-cols-3 gap-1.5">
-                {keys.map((key) =>
-                  key === 'backspace' ? (
-                    <button
-                      key={key}
-                      onClick={backspace}
-                      aria-label="Backspace"
-                      className="flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition-colors hover:bg-gray-50 active:bg-gray-100"
-                    >
-                      <Delete size={17} strokeWidth={2} />
-                    </button>
-                  ) : (
-                    <button
-                      key={key}
-                      onClick={() => appendKey(key)}
-                      className="h-9 rounded-lg border border-gray-200 bg-white text-base font-medium text-gray-900 tabular-nums transition-colors hover:bg-gray-50 active:bg-gray-100"
-                    >
-                      {key}
-                    </button>
-                  )
-                )}
-              </div>
-
-              <button
-                onClick={handleDemoPay}
-                disabled={!canPay}
-                className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-green-800 text-sm font-medium text-white transition-colors hover:bg-green-900 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Wallet size={16} strokeWidth={2} /> Pay from wallet
-              </button>
-
-              <p className={`mt-2 text-center text-[11px] leading-relaxed ${notice ? 'text-amber-700' : 'text-gray-400'}`}>
-                {notice || 'Demo checkout — entering an amount works, wallet payment is coming next.'}
-              </p>
+              {paySig && (
+                <div className="mt-3 rounded-xl border border-green-100 bg-green-50 p-3 text-center text-xs text-green-800">
+                  Payment sent! <span className="break-all font-mono">{paySig.slice(0, 16)}…</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
     </div>
+    <QrScannerModal
+      open={scannerOpen}
+      onClose={() => setScannerOpen(false)}
+      onScan={handleScan}
+      title="Scan Solana Pay QR"
+    />
+    </>
   )
 }

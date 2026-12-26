@@ -116,7 +116,7 @@ export default function MerchantInvoicesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-black">Invoices</h1>
-          <p className="text-gray-500 mt-1">Customers pay by USDC or bank transfer — share the invoice page link to get paid</p>
+          <p className="text-gray-500 mt-1">Customers pay with USDC via Solana Pay — share the invoice page link to get paid</p>
         </div>
         <Link
           to="/merchant/invoices/new"

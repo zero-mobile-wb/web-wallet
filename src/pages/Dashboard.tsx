@@ -47,6 +47,8 @@ export default function Dashboard() {
   const [web3Txs, setWeb3Txs] = useState<TxRow[]>([])
   const [virtualTxs, setVirtualTxs] = useState<TxRow[]>([])
   const [prices, setPrices] = useState({ usdc: 1, usdt: 1, sol: 0 })
+  const [ngnRate, setNgnRate] = useState<number>(1500)
+  const [showNgn, setShowNgn] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -98,11 +100,17 @@ export default function Dashboard() {
           ? zerospendApi.transactions(token!, 200).catch(() => [] as any[])
           : Promise.resolve([] as any[])
 
-        const [accountData, solanaData, serverTxs, p] = await Promise.all([
+        // Live NGN per USD rate for the FX toggle (falls back to 1500).
+        const ngnRatePromise = zerospendApi.offrampRate({ asset: 'usdc', network: 'solana', currency: 'NGN', country: 'NG' })
+          .then((r: any) => Number(r?.data?.data?.rate ?? r?.data?.rate ?? r?.rate) || 1500)
+          .catch(() => 1500)
+
+        const [accountData, solanaData, serverTxs, p, rate] = await Promise.all([
           accountPromise,
           solanaPromise,
           serverTxsPromise,
           coingeckoApi.getPrices(),
+          ngnRatePromise,
         ])
 
         if (!mounted) return
@@ -146,6 +154,7 @@ export default function Dashboard() {
         }
 
         setPrices(p)
+        setNgnRate(rate)
       } catch (e: any) {
         if (mounted) setError(e?.message || 'Failed to load wallet data')
       } finally {
@@ -178,7 +187,12 @@ export default function Dashboard() {
   const usdtBalance = tokenBalances.find(t => t.symbol === 'USDT')?.amount || 0
   const usdcLogo = tokenBalances.find(t => t.symbol === 'USDC')?.logoURI || COINGECKO_LOGOS.USDC
   const usdtLogo = tokenBalances.find(t => t.symbol === 'USDT')?.logoURI || COINGECKO_LOGOS.USDT
-  const totalUsd = usdcBalance * prices.usdc + usdtBalance * prices.usdt
+  const usdcUsd = usdcBalance * prices.usdc
+  const usdtUsd = usdtBalance * prices.usdt
+  const totalUsd = usdcUsd + usdtUsd
+  const fmtUsd = (v: number) => `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const fmtNgn = (v: number) => `₦${(v * ngnRate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const fxNote = `FX ₦${ngnRate.toLocaleString(undefined, { maximumFractionDigits: 0 })}/USD`
 
   const dayKey = (iso: string) => {
     const d = new Date(iso)
@@ -269,21 +283,32 @@ export default function Dashboard() {
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
             <WalletBalanceCard
               balance={usdcBalance.toFixed(2)}
+              fiatBalance={fmtNgn(usdcUsd)}
+              fiatLabel={`≈ ${fmtUsd(usdcUsd)} · ${fxNote}`}
               symbol="USDC"
               logo={usdcLogo}
+              showFiat={showNgn}
+              onToggleFiat={() => setShowNgn((v) => !v)}
             />
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
             <WalletBalanceCard
               balance={usdtBalance.toFixed(2)}
+              fiatBalance={fmtNgn(usdtUsd)}
+              fiatLabel={`≈ ${fmtUsd(usdtUsd)} · ${fxNote}`}
               symbol="USDT"
               logo={usdtLogo}
+              showFiat={showNgn}
             />
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start bg-green-800 text-white rounded-xl p-5 sm:p-6">
             <p className="text-sm text-gray-300 mb-2">Wallet Value</p>
-            <p className="text-2xl sm:text-3xl font-bold">${totalUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
-            <p className="text-xs text-gray-400 mt-2">USDC + USDT</p>
+            <p className="text-2xl sm:text-3xl font-bold tabular-nums">
+              {showNgn ? fmtNgn(totalUsd) : fmtUsd(totalUsd)}
+            </p>
+            <p className="text-xs text-gray-400 mt-2">
+              {showNgn ? `≈ ${fmtUsd(totalUsd)} · ${fxNote}` : 'USDC + USDT'}
+            </p>
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
             <NairaBalanceCard balance={`₦${ngnBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} accountNumber={vaAccountNumber} />

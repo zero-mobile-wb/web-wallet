@@ -187,6 +187,20 @@ export const DEPOSIT_FOR_BURN_ABI = [
   },
 ] as const
 
+// MessageTransmitterV2 receiveMessage ABI (EVM)
+export const RECEIVE_MESSAGE_ABI = [
+  {
+    type: 'function',
+    name: 'receiveMessage',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'message', type: 'bytes' },
+      { name: 'attestation', type: 'bytes' },
+    ],
+    outputs: [],
+  },
+] as const
+
 // TokenMessengerV2 depositForBurnWithHook ABI (EVM)
 export const DEPOSIT_FOR_BURN_WITH_HOOK_ABI = [
   {
