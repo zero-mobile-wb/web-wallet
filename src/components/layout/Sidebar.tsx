@@ -16,8 +16,6 @@ import {
   Phone,
   List,
   ChevronDown,
-  ArrowUpCircle,
-  ArrowDownCircle,
   RefreshCw,
 } from 'lucide-react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
@@ -73,8 +71,7 @@ const [actionsOpen, setActionsOpen] = useState(false)
 
 const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'send-token', label: 'Send Token', icon: Send },
-  { id: 'onramp', label: 'Onramp', icon: ArrowUpCircle },
-  { id: 'offramp', label: 'Offramp', icon: ArrowDownCircle },
+  { id: 'ramp', label: 'Buy / Sell', icon: ArrowLeftRight },
   { id: 'send-naira', label: 'Send Naira', icon: CreditCard },
   { id: 'receive', label: 'Receive USDC', icon: RefreshCw },
   { id: 'airtime', label: 'Bill Payment', icon: Phone },
@@ -139,6 +136,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
             const Icon = item.icon
             const isWallet =
               location.pathname === '/wallet' ||
+              location.pathname === '/ramp' ||
               location.pathname === '/bills' ||
               location.pathname === '/receive'
             return (
@@ -171,6 +169,7 @@ const ACTION_ITEMS: { id: string; label: string; icon: React.ComponentType<{ cla
                             if (mobileOpen) onMobileClose()
                           if (a.id === 'airtime') navigate('/bills')
                           else if (a.id === 'receive') navigate('/receive')
+                          else if (a.id === 'ramp') navigate('/ramp')
                           else navigate(`/wallet?action=${a.id}`, { replace: true })
                           }}
                           className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors text-gray-600 hover:bg-gray-50 hover:text-black"

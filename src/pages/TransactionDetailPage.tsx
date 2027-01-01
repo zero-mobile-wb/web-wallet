@@ -16,6 +16,7 @@ import { zerospendApi } from '../services/zerospend'
 import { solanaApi } from '../services/solana'
 import SquareMorphLoader from '../components/SquareMorphLoader'
 import zeroLogo from '../assets/zero-logo.png'
+import StablecoinLogo, { type Stablecoin } from '../components/StablecoinLogo'
 import {
   type UnifiedTx,
   serverTxToUnified,
@@ -229,6 +230,15 @@ export default function TransactionDetailPage() {
     return entries.sort((a, b) => rank(a.key) - rank(b.key))
   }, [tx])
 
+  const stablecoin = tx?.asset?.toUpperCase()
+  const stablecoinSymbol = stablecoin === 'USDC' || stablecoin === 'USDT' ? stablecoin as Stablecoin : null
+  const displayAmount = stablecoinSymbol
+    ? tx!.amountText.replace(new RegExp(`\\s*${stablecoinSymbol}$`, 'i'), '')
+    : tx?.amountText
+  const displayLabel = stablecoinSymbol
+    ? tx!.label.replace(new RegExp(`\\s+${stablecoinSymbol}$`, 'i'), '')
+    : tx?.label
+
   const handleCopy = async () => {
     if (!tx) return
     try {
@@ -340,10 +350,10 @@ export default function TransactionDetailPage() {
                     }`}
                   >
                     {isIn ? '+' : '−'}
-                    {tx.amountText}
+                    {displayAmount}{stablecoinSymbol && <StablecoinLogo symbol={stablecoinSymbol} size={22} className="ml-2 align-[-4px]" />}
                   </p>
                   {tx.fiatText && <p className="mt-1 text-sm text-gray-500">{tx.fiatText}</p>}
-                  <p className="mt-2 text-sm font-medium text-gray-700">{tx.label}</p>
+                  <p className="mt-2 flex items-center justify-center gap-1.5 text-sm font-medium text-gray-700">{displayLabel}{stablecoinSymbol && <StablecoinLogo symbol={stablecoinSymbol} size={16} />}</p>
                 </div>
               </div>
             </div>

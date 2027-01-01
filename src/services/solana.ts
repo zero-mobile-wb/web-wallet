@@ -3,38 +3,42 @@ import { getAssociatedTokenAddressSync } from '@solana/spl-token'
 import { PublicKey } from '@solana/web3.js'
 
 const RPC = env.rpcFastUrl
-// Endpoint chain for account/balance reads. RPCFast is primary; '/solana-rpc'
-// is same-origin (Vite proxy to RPCFast in dev, Vercel rewrite in prod); the
-// ZeroSpend server proxy is the production fallback.
+// Account and balance reads use the wallet's same-origin RPCFast proxy first.
 // Signature history and historical transactions are NOT indexed on RPCFast
 // (getSignaturesForAddress/getTransaction return empty/null for real wallets),
 // so those methods use public mainnet through a separate same-origin proxy.
-const SERVER_RPC_PROXY = env.zerospendUrl
-  ? `${env.zerospendUrl.replace(/\/+$/, '')}/api/zerospend/solana-rpc`
-  : ''
 const HISTORY_RPC = '/solana-history-rpc'
-const RPC_ENDPOINTS = [...new Set([RPC, '/solana-rpc', SERVER_RPC_PROXY].filter(Boolean) as string[])]
-const HISTORY_ENDPOINTS = [...new Set([HISTORY_RPC, SERVER_RPC_PROXY].filter(Boolean) as string[])]
+// Use RPCFast through the wallet's same-origin proxy first, then direct. This
+// avoids a browser CORS failure from the API server's separate RPC endpoint.
+const RPC_ENDPOINTS = [...new Set(['/solana-rpc', RPC].filter(Boolean) as string[])]
+const HISTORY_ENDPOINTS = [...new Set([HISTORY_RPC, '/solana-rpc'].filter(Boolean) as string[])]
 const TX_OPTS = { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function rpcPost(url: string, method: string, params: any): Promise<any> {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 15000)
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: ctrl.signal,
-    })
-    const data = await res.json().catch(() => null)
-    return data?.error ? null : data?.result ?? null
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 15000)
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: ctrl.signal,
+      })
+      if (res.status === 429 && attempt === 0) {
+        await sleep(500)
+        continue
+      }
+      const data = await res.json().catch(() => null)
+      return data?.error ? null : data?.result ?? null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
   }
+  return null
 }
 
 // First non-null result across the endpoint chain.
@@ -358,6 +362,28 @@ async function fetchRecentActivity(address: string, limit: number): Promise<Acti
 }
 
 export const solanaApi = {
+  // Read one SPL token balance through the RPC fallback chain. This is used
+  // by on/off-ramp tracking, where a single failing RPC must not leave stale UI.
+  getTokenBalance: async (owner: string, mint: string): Promise<number | null> => {
+    if (!owner || !mint) return null
+    try {
+      const ownerPk = new PublicKey(owner)
+      const mintPk = new PublicKey(mint)
+      const ata = getAssociatedTokenAddressSync(mintPk, ownerPk).toBase58()
+      const direct = await rpcFirst('getTokenAccountBalance', [ata])
+      if (direct?.value) return Number(direct.value.uiAmountString ?? direct.value.uiAmount ?? 0)
+
+      const accounts = await rpcFirst('getTokenAccountsByOwner', [owner, { mint }, { encoding: 'jsonParsed' }])
+      if (!accounts || !Array.isArray(accounts.value)) return null
+      return accounts.value.reduce((sum: number, account: any) => {
+        const info = tokenAccountInfo(account)
+        return sum + Number(info?.tokenAmount?.uiAmountString ?? info?.tokenAmount?.uiAmount ?? 0)
+      }, 0)
+    } catch {
+      return null
+    }
+  },
+
   // Fetch ALL SPL token balances (Token program + Token-2022), not just USDC/USDT
   getTokenBalances: async (owner: string): Promise<TokenBalance[]> => {
     const balances = await fetchTokenBalances(owner)

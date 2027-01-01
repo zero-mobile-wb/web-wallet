@@ -195,6 +195,16 @@ export const zerospendApi = {
   offrampQuote: (body: { asset: string; network: string; currency: string; country: string; amount: number; channel?: string }) =>
     post('/api/flipeet/offramp/quote', body),
 
+  // Flipeet institution codes are required for Flipeet on/off-ramp orders.
+  flipeetBanks: () =>
+    get<{ success: true; banks: any[] }>('/api/flipeet/institutions?currency=NGN&country=NG').then(r => r.banks),
+
+  flipeetResolveAccount: (accountNumber: string, bankCode: string) =>
+    post<{ success: true; accountName?: string; accountNumber?: string; bankCode?: string }>(
+      '/api/flipeet/institutions/lookup',
+      { account_number: accountNumber, bank_code: bankCode, country: 'NG' }
+    ),
+
   // POST /api/flipeet/initialize — create onramp order (requires auth + 2FA)
   onrampInitialize: (token: string, twoFactorToken: string, body: any) =>
     post('/api/flipeet/initialize', body, token, { 'x-2fa-token': twoFactorToken }),

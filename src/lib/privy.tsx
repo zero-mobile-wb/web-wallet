@@ -21,6 +21,7 @@ export interface PrivyUser {
   walletAddress?: string
   baseAddress?: string
   stellarAddress?: string
+  bitcoinAddress?: string
 }
 
 export interface PrivyContextValue {
@@ -89,6 +90,7 @@ export function PrivyProvider({ children }: { children: ReactNode }) {
         // Without this, Privy only creates a Solana embedded wallet if the
         // dashboard has it enabled — users who never got one can never sign.
         embeddedWallets: {
+          ethereum: { createOnLogin: 'users-without-wallets' },
           solana: { createOnLogin: 'users-without-wallets' },
         },
         solana: {
@@ -138,7 +140,7 @@ function PrivyInner({ children }: { children: ReactNode }) {
   }, [realPrivy.user])
 
   const login = useCallback(async (onComplete?: () => void) => {
-    await realPrivy.login({ loginMethods: ['email'], walletChainType: 'solana-only' })
+    await realPrivy.login({ loginMethods: ['email'], walletChainType: 'ethereum-and-solana' })
     const u = refreshUser()
     setUser(u)
     onComplete?.()
@@ -174,6 +176,7 @@ function PrivyInner({ children }: { children: ReactNode }) {
       data: tx?.data,
       value: tx?.value,
       chainId: tx?.chainId ?? 8453,
+      ...(tx?.sponsor === true ? { sponsor: true } : {}),
       ...(user.baseAddress ? { address: user.baseAddress } : {}),
     })
   }, [user, sendTransaction])
@@ -301,6 +304,9 @@ export function mapPrivyUser(realUser: any): PrivyUser | null {
   const solanaWallet =
     solanaWallets.find((w: any) => w.walletClientType === 'privy') || solanaWallets[0] || null
   const baseWallet = findWallet(allWallets, isBase)
+  const bitcoinWallet = findWallet(allWallets, (w: any) =>
+    w?.chainType === 'bitcoin-segwit' || w?.chainType === 'bitcoin-taproot'
+  )
 
   return {
     id: realUser.id,
@@ -308,6 +314,7 @@ export function mapPrivyUser(realUser: any): PrivyUser | null {
     walletAddress: solanaWallet?.address || '',
     baseAddress: baseWallet?.address || '',
     stellarAddress: '',
+    bitcoinAddress: bitcoinWallet?.address || '',
   }
 }
 

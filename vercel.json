@@ -2,7 +2,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/solana-rpc", "destination": "https://solana-rpc.rpcfast.com/?api_key=OaV3iOFGLBqIeAaW4DGuIW8amuyo50TRnnVGtNK7zpSvsvBA282FEiNmW8bjX1lS" },
+    { "source": "/solana-rpc", "destination": "https://mainnet.helius-rpc.com/?api-key=e7c6b95a-c3e6-4d7f-a5bf-1628465e9478" },
     { "source": "/solana-history-rpc", "destination": "https://api.mainnet-beta.solana.com" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

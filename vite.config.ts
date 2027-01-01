@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => {
     rpcPath = `${u.pathname}${u.search}`
   } catch { /* keep public RPC fallback */ }
 
+
   return {
     plugins: [react(), tailwindcss()],
     define: {

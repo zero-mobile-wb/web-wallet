@@ -7,12 +7,13 @@ type Tab = 'web3' | 'virtual'
 interface Props {
   web3Txs: UnifiedTx[]
   virtualTxs: UnifiedTx[]
+  refreshing?: boolean
 }
 
 // Dashboard "Recent Transactions" — same table (Reference/Type/Direction/
 // Amount/Status/Date) as the /transactions page, for both the Web3 and
 // Virtual Account (onramp/offramp/VA/send) tabs.
-export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
+export default function TransactionTable({ web3Txs, virtualTxs, refreshing = false }: Props) {
   const [tab, setTab] = useState<Tab>('virtual')
 
   const rows = tab === 'web3' ? web3Txs : virtualTxs
@@ -43,7 +44,16 @@ export default function TransactionTable({ web3Txs, virtualTxs }: Props) {
       </div>
 
       <div className="max-h-[400px] overflow-y-auto overflow-x-hidden">
-        {rows.length > 0 ? (
+        {refreshing ? (
+          <div className="animate-pulse divide-y divide-gray-100" role="status" aria-label="Refreshing transactions">
+            {Array.from({ length: 5 }).map((_, index) => <div key={index} className="flex items-center gap-3 px-3 py-4 sm:px-5">
+              <span className="h-9 w-9 shrink-0 rounded-full bg-gray-100" />
+              <span className="min-w-0 flex-1"><span className="block h-3 w-36 max-w-full rounded bg-gray-100" /><span className="mt-2 block h-2.5 w-24 rounded bg-gray-100" /></span>
+              <span className="h-3 w-20 rounded bg-gray-100" />
+              <span className="hidden h-5 w-20 rounded-full bg-gray-100 sm:block" />
+            </div>)}
+          </div>
+        ) : rows.length > 0 ? (
           <TransactionsTable rows={rows} />
         ) : (
           <div className="text-xs text-gray-500 text-center py-10">{emptyLabel}</div>

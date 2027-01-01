@@ -8,7 +8,7 @@ import { solanaApi } from '../services/solana'
 import { env } from '../lib/env'
 import { ATA_RENT_LAMPORTS, buildSplTransferInstructions, countMissingDestinationAtas, type SplTransfer } from '../lib/solanaTransfers'
 import { sendGaslessTransfers } from '../lib/kora'
-import { Plus, Send, ArrowUpCircle, ArrowDownCircle, CreditCard, RefreshCw, Phone, ChevronDown } from 'lucide-react'
+import { Plus, Send, CreditCard, RefreshCw, Phone, ChevronDown } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
@@ -45,12 +45,12 @@ type Deposit = {
   treasuryAddress?: string
   depositAmount?: number
   totalUsdc?: number
+  receiveAddress?: string
+  startingTokenBalance?: number
 }
 
 const ACTIONS: { id: Action; label: string; icon: React.ReactNode }[] = [
   { id: 'send-token', label: 'Send Token', icon: <Send size={24} strokeWidth={2} stroke="currentColor" /> },
-  { id: 'onramp', label: 'Onramp', icon: <ArrowUpCircle size={24} strokeWidth={2} stroke="currentColor" /> },
-  { id: 'offramp', label: 'Offramp', icon: <ArrowDownCircle size={24} strokeWidth={2} stroke="currentColor" /> },
   { id: 'send-naira', label: 'Send Naira', icon: <CreditCard size={24} strokeWidth={2} stroke="currentColor" /> },
   { id: 'receive', label: 'Receive USDC', icon: <RefreshCw size={24} strokeWidth={2} stroke="currentColor" /> },
   { id: 'airtime', label: 'Bill Payment', icon: <Phone size={24} strokeWidth={2} stroke="currentColor" /> },
@@ -142,7 +142,7 @@ export default function WalletPage() {
       ? account!.walletAddress!
       : ''
 
-  const [active, setActive] = useState<Action>('offramp')
+  const [active, setActive] = useState<Action>('send-token')
   const [menuOpen, setMenuOpen] = useState(false)
   const [stepIndex, setStepIndex] = useState(0)
   const [statuses, setStatuses] = useState<StepStatus[]>([])
@@ -185,8 +185,6 @@ export default function WalletPage() {
   const [resolving, setResolving] = useState(false)
   const [onrampOrderStatus, setOnrampOrderStatus] = useState('')
   const [onrampUsdcReady, setOnrampUsdcReady] = useState(false)
-  const [feeDueKey, setFeeDueKey] = useState(0)
-  const [unpaidOnrampFees, setUnpaidOnrampFees] = useState<Array<{ reference: string; feeUsdc: number; treasuryAddress: string }>>([])
 
   const estimateTradeFeeUsdc = (kind: 'onramp' | 'offramp', amount: string | number) => {
     const n = Number(amount) || 0
@@ -241,6 +239,10 @@ export default function WalletPage() {
 
   useEffect(() => {
     const action = (searchParams.get('action') || '') as Action
+    if (action === 'onramp' || action === 'offramp') {
+      navigate(`/ramp?mode=${action === 'onramp' ? 'buy' : 'sell'}`, { replace: true })
+      return
+    }
     if (action && FLOWS[action]) {
       resetFlow(action)
     }
@@ -262,25 +264,24 @@ export default function WalletPage() {
         setOnrampOrderStatus(st)
         if (s?.treasuryStatus === 'received') {
           setOnrampUsdcReady(true)
-          setFeeDueKey((k) => k + 1)
         }
       } catch { /* keep polling */ }
       if (st === 'successful') { setOnrampUsdcReady(true); return }
       if (st === 'failed') return
-      // Flipeet may still report PROCESSING after the USDC has landed, so
-      // also check whether the wallet actually holds the fee amount now.
-      if (privyAddress) {
+      // Flipeet status can lag delivery. Check the token balance at the actual
+      // receiving address and compare it with the balance before this order.
+      const receiveAddressForOrder = deposit.receiveAddress || privyAddress
+      const expectedAmount = Number(deposit.totalUsdc || 0)
+      if (receiveAddressForOrder && expectedAmount > 0 && deposit.startingTokenBalance !== undefined) {
         try {
-          const fee = Number(deposit.feeUsdc || 0)
-          if (fee > 0) {
-            const c = new Connection(RPC, 'confirmed')
-            const accs = await c.getParsedTokenAccountsByOwner(new PublicKey(privyAddress), { mint: new PublicKey(env.solanaUsdcMint) })
-            if (cancelled) return
-            let bal = 0
-            for (const a of accs.value || []) {
-              bal += Number((a.account.data as any)?.parsed?.info?.tokenAmount?.uiAmount || 0)
-            }
-            if (bal + 1e-9 >= fee) setOnrampUsdcReady(true)
+          const c = new Connection(RPC, 'confirmed')
+          const mint = asset === 'USDC' ? env.solanaUsdcMint : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+          const accs = await c.getParsedTokenAccountsByOwner(new PublicKey(receiveAddressForOrder), { mint: new PublicKey(mint) })
+          if (cancelled) return
+          const balance = (accs.value || []).reduce((total, account) =>
+            total + Number((account.account.data as any)?.parsed?.info?.tokenAmount?.uiAmount || 0), 0)
+          if (balance - deposit.startingTokenBalance + 1e-9 >= expectedAmount * 0.99) {
+            setOnrampUsdcReady(true)
           }
         } catch { /* best-effort */ }
       }
@@ -291,34 +292,7 @@ export default function WalletPage() {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [active, stepIndex, deposit.reference, deposit.feeUsdc, privyAddress])
-
-  // Surface any onramp whose USDC has arrived but whose 1% treasury fee is unpaid.
-  useEffect(() => {
-    if (!token) { setUnpaidOnrampFees([]); return }
-    let cancelled = false
-    ;(async () => {
-      try {
-        const txs = await zerospendApi.transactions(token, 30)
-        if (cancelled) return
-        const due = (txs || [])
-          .filter((t: any) =>
-            t.kind === 'onramp' &&
-            (String(t.status).toLowerCase() === 'successful' || /process|complet/i.test(String(t.rawStatus || '')) || /process/i.test(String(t.status))) &&
-            t.details?.treasuryStatus !== 'received' &&
-            Number(t.details?.feeUsdc) > 0 &&
-            t.details?.treasuryAddress
-          )
-          .map((t: any) => ({
-            reference: t.reference,
-            feeUsdc: Number(t.details.feeUsdc),
-            treasuryAddress: String(t.details.treasuryAddress),
-          }))
-        setUnpaidOnrampFees(due)
-      } catch { /* best-effort */ }
-    })()
-    return () => { cancelled = true }
-  }, [token, feeDueKey])
+  }, [active, stepIndex, deposit.reference, deposit.feeUsdc, deposit.totalUsdc, deposit.receiveAddress, deposit.startingTokenBalance, asset, privyAddress])
 
   const flow = FLOWS[active]
   const isTrade = active === 'onramp' || active === 'offramp'
@@ -494,6 +468,14 @@ export default function WalletPage() {
     if (Number(tradeAmount) < 1500) return setMsg({ ok: false, text: 'Minimum onramp amount is ₦1,500' })
     setBusy(true); setMsg(null); setStatus(2, 'loading')
     try {
+      const mint = asset === 'USDC' ? env.solanaUsdcMint : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+      let startingTokenBalance: number | undefined
+      try {
+        const c = new Connection(RPC, 'confirmed')
+        const accounts = await c.getParsedTokenAccountsByOwner(new PublicKey(destWallet), { mint: new PublicKey(mint) })
+        startingTokenBalance = (accounts.value || []).reduce((total, account) =>
+          total + Number((account.account.data as any)?.parsed?.info?.tokenAmount?.uiAmount || 0), 0)
+      } catch { /* Flipeet status remains available if the balance read fails */ }
       const { twoFactorToken: tf } = await zerospendApi.authorize2FA(token, 'pin', pin)
       setTwoFactorToken(tf)
       const res: any = await zerospendApi.onrampInitialize(token, tf, {
@@ -514,6 +496,8 @@ export default function WalletPage() {
         feeUsdc,
         treasuryAddress,
         totalUsdc: usdcAmount,
+        receiveAddress: destWallet,
+        startingTokenBalance,
       })
       setStatus(2, 'done')
       setSummaries((s) => ({ ...s, 2: <span>{d.bank_name || 'Flipeet'} · {d.account_number || '—'}</span> }))
@@ -553,18 +537,6 @@ export default function WalletPage() {
   const payLater = () => {
     finishFlow()
     setMsg({ ok: true, text: 'You can finalize your onramp from the banner once your USDC arrives.' })
-  }
-
-  const resumeOnrampFee = (fee: { reference: string; feeUsdc: number; treasuryAddress: string }) => {
-    setActive('onramp')
-    setStepIndex(4)
-    setStatuses(FLOWS.onramp.map((_, i) => (i < 4 ? 'done' : i === 4 ? 'active' : 'pending')))
-    setSummaries({})
-    setDeposit({ reference: fee.reference, feeUsdc: fee.feeUsdc, treasuryAddress: fee.treasuryAddress })
-    setTradeAmount('')
-    setOnrampOrderStatus('successful')
-    setOnrampUsdcReady(true)
-    setMsg(null)
   }
 
   const payOnrampFee = async () => {
@@ -635,8 +607,6 @@ export default function WalletPage() {
       setOnrampUsdcReady(true)
       setSummaries((s) => ({ ...s, 4: <span className="font-mono">{sig.slice(0, 8)}… · {feeUsdc} USDC</span> }))
       try { await zerospendApi.orderStatus(deposit.reference) } catch { /* server verifies on next poll */ }
-      setFeeDueKey((k) => k + 1)
-      window.setTimeout(() => setFeeDueKey((k) => k + 1), 3000)
       finishFlow()
       setMsg({ ok: true, text: 'Onramp finalized.' })
     } catch (e: any) {
@@ -1147,8 +1117,8 @@ export default function WalletPage() {
               {status === 'failed'
                 ? 'This onramp order failed. Start a new onramp.'
                 : ready
-                  ? 'Ready to finalize.'
-                  : <>Waiting for your USDC to arrive… <span className="text-gray-400">({status || 'pending'})</span></>}
+                  ? <>{asset} delivery detected at the receiving wallet. Pay the fee below to finish.</>
+                  : <>Waiting for {asset} at the receiving wallet. We check the wallet and provider status automatically. <span className="text-gray-400">Provider: {status || 'pending'}</span></>}
             </p>
             <div className="mb-3 flex items-center justify-between text-xs">
               <span className="text-gray-500">Fee</span>
@@ -1191,23 +1161,8 @@ export default function WalletPage() {
     <main className="w-full px-6 py-6">
       <div className="mb-3 lg:mb-6">
         <h1 className="text-2xl font-bold text-black mb-1">Actions</h1>
-        <p className="text-sm text-gray-500">Send, buy and sell from your self-custody wallet</p>
+        <p className="text-sm text-gray-500">Send and manage payments from your wallet</p>
       </div>
-
-      {unpaidOnrampFees.length > 0 && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <span>
-            Onramp not finalized: <strong>{unpaidOnrampFees[0].feeUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</strong>
-          </span>
-          <button
-            type="button"
-            onClick={() => resumeOnrampFee(unpaidOnrampFees[0])}
-            className="shrink-0 rounded-lg bg-green-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-900"
-          >
-            Finalize
-          </button>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 lg:gap-6">
         {/* LEFT — square action buttons (laptop only) */}

@@ -2,6 +2,7 @@
 const rawStellarRpc = import.meta.env.VITE_STELLAR_RPC_URL as string | undefined
 
 export const env = {
+  maintenanceMode: String(import.meta.env.VITE_MAINTENANCE_MODE || '').toLowerCase() === 'true',
   privyAppId: import.meta.env.VITE_PRIVY_APP_ID as string,
   privyWebClient: import.meta.env.VITE_PRIVY_WEB_CLIENT as string,
   rpcFastUrl: (import.meta.env.VITE_RPCFAST_URL as string),
@@ -18,12 +19,19 @@ export const env = {
   cctpDomainBase: 6,
   cctpDomainSolana: 5,
   cctpDomainStellar: 27,
+  cctpDomainPolygon: 7,
+  cctpDomainArc: 26,
 
   // Base USDC (official Circle USDC on Base mainnet)
   baseUsdcAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
 
   // Base RPC (Alchemy mainnet)
   baseRpcUrl: import.meta.env.VITE_BASE_RPC_URL as string,
+  polygonRpcUrl: (import.meta.env.VITE_POLYGON_RPC_URL as string) || 'https://polygon-rpc.com',
+  arcRpcUrl: (import.meta.env.VITE_ARC_RPC_URL as string) || 'https://rpc.mainnet.arc.io',
+
+  polygonUsdcAddress: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+  arcUsdcAddress: '0x3600000000000000000000000000000000000000',
 
   // Circle TokenMessengerV2 on Base (mainnet)
   baseTokenMessenger: '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d',

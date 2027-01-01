@@ -6,6 +6,7 @@ import {
   statusLabel,
   statusPillClass,
 } from '../lib/transactionRows'
+import StablecoinLogo, { type Stablecoin } from './StablecoinLogo'
 
 function formatDateParts(date: string): { day: string; time: string } {
   if (!date) return { day: '—', time: '' }
@@ -57,6 +58,10 @@ export default function TransactionsTable({ rows }: { rows: UnifiedTx[] }) {
             const isIn = tx.direction === 'in'
             const { day, time } = formatDateParts(tx.date)
             const DirectionIcon = isIn ? ArrowDownLeft : ArrowUpRight
+            const stablecoin = String(tx.asset || '').toUpperCase()
+            const coin = stablecoin === 'USDC' || stablecoin === 'USDT' ? stablecoin as Stablecoin : null
+            const labelWithoutCoin = coin ? tx.label.replace(new RegExp(`\\s+${coin}$`, 'i'), '') : tx.label
+            const amountWithoutCoin = coin ? tx.amountText.replace(new RegExp(`\\s*${coin}$`, 'i'), '') : tx.amountText
             return (
               <tr
                 key={tx.reference}
@@ -80,7 +85,7 @@ export default function TransactionsTable({ rows }: { rows: UnifiedTx[] }) {
                       <DirectionIcon size={16} strokeWidth={2} />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900 truncate">{tx.label}</p>
+                      <p className="flex items-center gap-1.5 text-sm font-medium text-gray-900 truncate" aria-label={tx.label}>{labelWithoutCoin}{coin && <StablecoinLogo symbol={coin} size={15} />}</p>
                       <p
                         className="mt-0.5 hidden max-w-[220px] truncate font-mono text-[11px] text-gray-400 sm:block"
                         title={tx.reference}
@@ -102,7 +107,7 @@ export default function TransactionsTable({ rows }: { rows: UnifiedTx[] }) {
                       isIn ? 'text-green-700' : 'text-gray-900'
                     }`}
                   >
-                    {isIn ? '+' : '−'}{tx.amountText}
+                    {isIn ? '+' : '−'}{amountWithoutCoin}{coin && <StablecoinLogo symbol={coin} size={17} className="ml-1.5 align-[-3px]" />}
                   </p>
                   {tx.fiatText && (
                     <p className="mt-0.5 text-xs text-gray-400 tabular-nums">{tx.fiatText}</p>

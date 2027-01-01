@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ether">
+  <path fill="#627EEA" d="M32 3 13.5 33.7 32 25.3 50.5 33.7 32 3Zm0 58 18.5-24.8L32 44.7l-18.5-8.5L32 61Z"/>
+  <path fill="#8A9EF0" d="M32 25.3v19.4l18.5-8.5L32 25.3Z"/>
+  <path fill="#4558A5" d="M32 25.3 13.5 36.2 32 44.7V25.3Z"/>
+</svg>

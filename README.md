@@ -38,6 +38,10 @@ Today, paying with crypto means the merchant and customer must agree on a single
 - **Backend:** Node.js (Express) — ZeroSpend API
 - **Data:** Jupiter / CoinGecko prices, onchain liquidity
 
+## Maintenance mode
+
+Maintenance mode is controlled by the deployment environment and has no public toggle. An admin with access to the deployment settings can set `VITE_MAINTENANCE_MODE=true` and redeploy to show the maintenance screen. Set it to `false` or remove it and redeploy to restore the wallet.
+
 ## License
 
 Built for a hackathon submission.

@@ -2,11 +2,22 @@ import './polyfills'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import { env } from './lib/env'
 
 async function boot() {
   try {
+    const root = createRoot(document.getElementById('root')!)
+    if (env.maintenanceMode) {
+      const { default: MaintenanceScreen } = await import('./pages/MaintenanceScreen')
+      root.render(
+        <StrictMode>
+          <MaintenanceScreen />
+        </StrictMode>,
+      )
+      return
+    }
     const { default: App } = await import('./App.tsx')
-    createRoot(document.getElementById('root')!).render(
+    root.render(
       <StrictMode>
         <App />
       </StrictMode>,

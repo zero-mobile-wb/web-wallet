@@ -22,6 +22,9 @@ import { env } from '../lib/env'
 import solanaLogo from '../assets/chains/solana.svg'
 import baseLogo from '../assets/chains/base.svg'
 import stellarLogo from '../assets/chains/stellar.svg'
+import polygonLogo from '../assets/chains/polygon.svg'
+import arcLogo from '../assets/chains/arc.svg'
+import StablecoinLogo from '../components/StablecoinLogo'
 import { encodeFunctionData } from 'viem'
 import { PublicKey, Connection, Transaction, TransactionInstruction, SystemProgram, Keypair } from '@solana/web3.js'
 import { createAssociatedTokenAccountInstruction } from '@solana/spl-token'
@@ -38,7 +41,7 @@ import {
 type BridgeStatus = 'idle' | 'watching' | 'deposit-detected' | 'bridging' | 'attesting' | 'arrived' | 'error'
 
 interface ChainInfo {
-  id: 'solana' | 'base' | 'stellar'
+  id: 'solana' | 'base' | 'stellar' | 'polygon' | 'arc'
   label: string
   address: string
   balance: string
@@ -50,13 +53,18 @@ interface ChainInfo {
   borderColor: string
 }
 
-const CHAIN_LOGOS: Record<'solana' | 'base' | 'stellar', string> = {
+const CHAIN_LOGOS: Record<ChainInfo['id'], string> = {
   solana: solanaLogo,
   base: baseLogo,
   stellar: stellarLogo,
+  polygon: polygonLogo,
+  arc: arcLogo,
 }
 
-const CHAIN_CONFIG: Record<'solana' | 'base' | 'stellar', { 
+type BridgeChainId = Exclude<ChainInfo['id'], 'solana'>
+type EvmBridgeChainId = 'base' | 'polygon' | 'arc'
+
+const CHAIN_CONFIG: Record<ChainInfo['id'], { 
   label: string; 
   color: string; 
   bgColor: string; 
@@ -66,21 +74,56 @@ const CHAIN_CONFIG: Record<'solana' | 'base' | 'stellar', {
   solana: { label: 'Solana', color: '#9945FF', bgColor: '#F5F0FF', borderColor: '#E9D5FF', cctpDomain: CCTP_DOMAIN.Solana },
   base: { label: 'Base', color: '#0052FF', bgColor: '#EFF6FF', borderColor: '#DBEAFE', cctpDomain: CCTP_DOMAIN.Base },
   stellar: { label: 'Stellar', color: '#7C3AED', bgColor: '#F5F0FF', borderColor: '#E9D5FF', cctpDomain: CCTP_DOMAIN.Stellar },
+  polygon: { label: 'Polygon', color: '#8247E5', bgColor: '#F5F0FF', borderColor: '#E9D5FF', cctpDomain: env.cctpDomainPolygon },
+  arc: { label: 'Arc', color: '#111827', bgColor: '#F0FDFA', borderColor: '#CCFBF1', cctpDomain: env.cctpDomainArc },
 }
 
-const INITIAL_CHAINS: Record<'solana' | 'base' | 'stellar', Omit<ChainInfo, 'qrRef'>> = {
+const INITIAL_CHAINS: Record<ChainInfo['id'], Omit<ChainInfo, 'qrRef'>> = {
   solana: { id: 'solana', label: 'Solana', address: '', balance: '0', ready: false, logoUrl: CHAIN_LOGOS.solana, color: '#9945FF', bgColor: '#F5F0FF', borderColor: '#E9D5FF' },
   base: { id: 'base', label: 'Base', address: '', balance: '0', ready: false, logoUrl: CHAIN_LOGOS.base, color: '#0052FF', bgColor: '#EFF6FF', borderColor: '#DBEAFE' },
   stellar: { id: 'stellar', label: 'Stellar', address: '', balance: '0', ready: false, logoUrl: CHAIN_LOGOS.stellar, color: '#7C3AED', bgColor: '#F5F0FF', borderColor: '#E9D5FF' },
+  polygon: { id: 'polygon', label: 'Polygon', address: '', balance: '0', ready: false, logoUrl: CHAIN_LOGOS.polygon, color: '#8247E5', bgColor: '#F5F0FF', borderColor: '#E9D5FF' },
+  arc: { id: 'arc', label: 'Arc', address: '', balance: '0', ready: false, logoUrl: CHAIN_LOGOS.arc, color: '#111827', bgColor: '#F0FDFA', borderColor: '#CCFBF1' },
 }
 
-const chainIds = ['solana', 'base', 'stellar'] as const
+const chainIds = ['solana', 'base', 'stellar', 'polygon', 'arc'] as const
+const bridgeChainIds: BridgeChainId[] = ['base', 'stellar', 'polygon', 'arc']
+const evmBridgeChainIds: EvmBridgeChainId[] = ['base', 'polygon', 'arc']
+const EVM_CHAIN_ID: Record<EvmBridgeChainId, number> = { base: 8453, polygon: 137, arc: 5042 }
+const EVM_USDC_ADDRESS: Record<EvmBridgeChainId, string> = {
+  base: env.baseUsdcAddress,
+  polygon: env.polygonUsdcAddress,
+  arc: env.arcUsdcAddress,
+}
+const EVM_RPC_URL: Record<EvmBridgeChainId, string> = {
+  base: env.baseRpcUrl || 'https://mainnet.base.org',
+  polygon: env.polygonRpcUrl,
+  arc: env.arcRpcUrl,
+}
 
 // Solana CCTP v2 Anchor discriminators (from Circle's official quickstart)
 const DIRECT_MINT_DISCRIMINATOR = Buffer.from([215, 60, 61, 46, 114, 55, 128, 176])
 const DIRECT_MINT_WITH_HOOK_DISCRIMINATOR = Buffer.from([111, 245, 62, 131, 204, 108, 223, 155])
 const SOLANA_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const STELLAR_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+
+async function evmRpc(chainId: EvmBridgeChainId, method: string, params: any[]): Promise<any> {
+  const response = await fetch(EVM_RPC_URL[chainId], {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
+  })
+  const result = await response.json()
+  if (!response.ok || result?.error) throw new Error(result?.error?.message || `${CHAIN_CONFIG[chainId].label} RPC request failed`)
+  return result?.result
+}
+
+async function getEvmUsdcBalance(chainId: EvmBridgeChainId, address: string): Promise<number> {
+  const token = EVM_USDC_ADDRESS[chainId]
+  const data = `0x70a08231000000000000000000000000${address.slice(2).toLowerCase()}`
+  const result = await evmRpc(chainId, 'eth_call', [{ to: token, data }, 'latest'])
+  return result ? Number(BigInt(result)) / 1e6 : 0
+}
 
 // Stellar CctpForwarder hook data: 24 reserved bytes, u32 BE version, u32 BE
 // recipient length, then the recipient strkey as UTF-8 (from Circle's docs).
@@ -122,39 +165,49 @@ export default function ReceivePage() {
   const solanaAddress = privyUser?.walletAddress || ''
   const [loggedIn, setLoggedIn] = useState(!!realPrivyUser)
 
-  const [chains, setChains] = useState<Record<'solana' | 'base' | 'stellar', ChainInfo>>({
+  const [chains, setChains] = useState<Record<ChainInfo['id'], ChainInfo>>({
     solana: { ...INITIAL_CHAINS.solana, qrRef: React.createRef<HTMLDivElement | null>() },
     base: { ...INITIAL_CHAINS.base, qrRef: React.createRef<HTMLDivElement | null>() },
     stellar: { ...INITIAL_CHAINS.stellar, qrRef: React.createRef<HTMLDivElement | null>() },
+    polygon: { ...INITIAL_CHAINS.polygon, qrRef: React.createRef<HTMLDivElement | null>() },
+    arc: { ...INITIAL_CHAINS.arc, qrRef: React.createRef<HTMLDivElement | null>() },
   })
 
-  const [watchStatus, setWatchStatus] = useState<Record<'base' | 'stellar', BridgeStatus>>({
+  const [watchStatus, setWatchStatus] = useState<Record<BridgeChainId, BridgeStatus>>({
     base: 'idle',
     stellar: 'idle',
+    polygon: 'idle',
+    arc: 'idle',
   })
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>('idle')
   const [bridgeAmount, setBridgeAmount] = useState(0)
   const [bridgeTx, setBridgeTx] = useState('')
-  const [selectedBridgeChain, setSelectedBridgeChain] = useState<'base' | 'stellar'>('base')
+  const [selectedBridgeChain, setSelectedBridgeChain] = useState<BridgeChainId>('base')
   const [bridgeDirection, setBridgeDirection] = useState<'to-solana' | 'from-solana'>('to-solana')
-  const [selectedDestinationChain, setSelectedDestinationChain] = useState<'base' | 'stellar'>('base')
+  const [selectedDestinationChain, setSelectedDestinationChain] = useState<BridgeChainId>('base')
   const [solanaUsdcBalance, setSolanaUsdcBalance] = useState<number | null>(null)
   const [balancesLoading, setBalancesLoading] = useState(false)
-  const [showQrPanel, setShowQrPanel] = useState<'solana' | 'base' | 'stellar' | null>(null)
+  const [showQrPanel, setShowQrPanel] = useState<ChainInfo['id'] | null>(null)
   const [bridgeError, setBridgeError] = useState<string | null>(null)
 
   const pollIntervals = useRef<Record<string, ReturnType<typeof setInterval>>>({})
-  const qrGeneratedRef = useRef<Record<'solana' | 'base' | 'stellar', boolean>>({
+  const qrGeneratedRef = useRef<Record<ChainInfo['id'], boolean>>({
     solana: false,
     base: false,
     stellar: false,
+    polygon: false,
+    arc: false,
   })
 
   useEffect(() => {
     if (!loggedIn) return
     const baseWallet = getBaseWallet()
     if (baseWallet) {
-      setChains((prev) => ({ ...prev, base: { ...prev.base, address: baseWallet.address, ready: true } }))
+      setChains((prev) => ({ ...prev,
+        base: { ...prev.base, address: baseWallet.address, ready: true },
+        polygon: { ...prev.polygon, address: baseWallet.address, ready: true },
+        arc: { ...prev.arc, address: baseWallet.address, ready: true },
+      }))
     }
     const stellarKp = getStellarKeypair()
     if (stellarKp) {
@@ -173,7 +226,7 @@ export default function ReceivePage() {
     return () => { cancelled = true }
   }, [chains.solana.ready, chains.solana.address, bridgeDirection])
 
-  const generateQR = useCallback((chainId: 'solana' | 'base' | 'stellar', address: string) => {
+  const generateQR = useCallback((chainId: ChainInfo['id'], address: string) => {
     if (qrGeneratedRef.current[chainId]) return
     const chain = chains[chainId]
     if (!chain.qrRef.current) return
@@ -194,13 +247,17 @@ export default function ReceivePage() {
     qrGeneratedRef.current.solana = false
     qrGeneratedRef.current.base = false
     qrGeneratedRef.current.stellar = false
-  }, [chains.solana.address, chains.base.address, chains.stellar.address])
+    qrGeneratedRef.current.polygon = false
+    qrGeneratedRef.current.arc = false
+  }, [chains.solana.address, chains.base.address, chains.stellar.address, chains.polygon.address, chains.arc.address])
 
   useEffect(() => {
     if (chains.solana.address) generateQR('solana', chains.solana.address)
     if (chains.base.address) generateQR('base', chains.base.address)
     if (chains.stellar.address) generateQR('stellar', chains.stellar.address)
-  }, [chains.solana.address, chains.base.address, chains.stellar.address, generateQR])
+    if (chains.polygon.address) generateQR('polygon', chains.polygon.address)
+    if (chains.arc.address) generateQR('arc', chains.arc.address)
+  }, [chains.solana.address, chains.base.address, chains.stellar.address, chains.polygon.address, chains.arc.address, generateQR])
 
   useEffect(() => {
     if (showQrPanel) {
@@ -225,7 +282,16 @@ export default function ReceivePage() {
     navigator.clipboard.writeText(address)
   }, [])
 
-  const startWatching = useCallback((chainId: 'base' | 'stellar') => {
+  const getStellarUsdcBalance = useCallback(async (address: string): Promise<number> => {
+    try {
+      const res = await fetch(`${env.stellarHorizonUrl}/accounts/${address}`)
+      const data = await res.json()
+      const usdcBal = (data.balances || []).find((b: any) => b.asset_code === 'USDC')
+      return usdcBal ? parseFloat(usdcBal.balance) : 0
+    } catch { return 0 }
+  }, [])
+
+  const startWatching = useCallback((chainId: BridgeChainId) => {
     if (pollIntervals.current[chainId]) {
       clearInterval(pollIntervals.current[chainId])
       delete pollIntervals.current[chainId]
@@ -238,11 +304,9 @@ export default function ReceivePage() {
     pollIntervals.current[chainId] = setInterval(async () => {
       try {
         let balance = 0
-        if (chainId === 'base') {
-          balance = await getBaseUsdcBalance(chains.base.address)
-        } else {
-          balance = await getStellarUsdcBalance(chains.stellar.address)
-        }
+        balance = chainId === 'stellar'
+          ? await getStellarUsdcBalance(chains.stellar.address)
+          : await getEvmUsdcBalance(chainId, chains[chainId].address)
         if (balance && balance > 0) {
           setChains((prev) => ({
             ...prev,
@@ -258,9 +322,9 @@ export default function ReceivePage() {
         console.error(`[Receive] Watch error on ${chainId}:`, e)
       }
     }, 10000)
-  }, [chains.base.address, chains.stellar.address])
+  }, [chains.base.address, chains.stellar.address, chains.polygon.address, chains.arc.address, getStellarUsdcBalance])
 
-  const stopWatching = useCallback((chainId: 'base' | 'stellar') => {
+  const stopWatching = useCallback((chainId: BridgeChainId) => {
     if (pollIntervals.current[chainId]) {
       clearInterval(pollIntervals.current[chainId])
       delete pollIntervals.current[chainId]
@@ -286,17 +350,13 @@ export default function ReceivePage() {
           throw new Error(`${CHAIN_CONFIG[selectedDestinationChain].label} wallet is not connected.`)
         }
         if (!(bridgeAmount > 0)) throw new Error('Enter an amount to bridge.')
-        if (selectedDestinationChain === 'base') {
-          await bridgeSolanaToBase(bridgeAmount)
-        } else {
+        if (selectedDestinationChain === 'stellar') {
           await bridgeSolanaToStellar(bridgeAmount)
-        }
+        } else await bridgeSolanaToEvm(selectedDestinationChain, bridgeAmount)
       } else {
-        if (selectedBridgeChain === 'base') {
-          await bridgeBaseUSDC(bridgeAmount)
-        } else {
+        if (selectedBridgeChain === 'stellar') {
           await bridgeStellarUSDC(bridgeAmount)
-        }
+        } else await bridgeEvmUSDC(selectedBridgeChain, bridgeAmount)
         setWatchStatus((prev) => ({ ...prev, [selectedBridgeChain]: 'idle' }))
       }
       setBridgeStatus('arrived')
@@ -310,34 +370,23 @@ export default function ReceivePage() {
     }
   }, [bridgeDirection, selectedDestinationChain, selectedBridgeChain, bridgeAmount, chains, watchStatus, bridgeStatus])
 
-  async function baseRpc(method: string, params: any[]) {
-    const res = await fetch(env.baseRpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    })
-    const json = await res.json()
-    if (json?.error) throw new Error(`Base RPC error: ${json.error.message || JSON.stringify(json.error)}`)
-    return json?.result
-  }
-
-  async function waitForBaseTx(hash: string) {
+  async function waitForEvmTx(chainId: EvmBridgeChainId, hash: string) {
     for (let i = 0; i < 240; i++) {
-      const receipt = await baseRpc('eth_getTransactionReceipt', [hash])
+      const receipt = await evmRpc(chainId, 'eth_getTransactionReceipt', [hash])
       if (receipt) {
-        if (receipt.status !== '0x1') throw new Error(`Base transaction reverted: ${hash}`)
+        if (receipt.status !== '0x1') throw new Error(`${CHAIN_CONFIG[chainId].label} transaction reverted: ${hash}`)
         return receipt
       }
       await new Promise((r) => setTimeout(r, 1500))
     }
-    throw new Error(`Base transaction not confirmed in time: ${hash}`)
+    throw new Error(`${CHAIN_CONFIG[chainId].label} transaction not confirmed in time: ${hash}`)
   }
 
   function extractTxHash(result: any): string {
     const hash = typeof result === 'string'
       ? result
       : result?.hash ?? result?.transactionHash ?? result?.receipt?.transactionHash ?? ''
-    if (!hash) throw new Error('Base transaction did not return a hash')
+    if (!hash) throw new Error('EVM transaction did not return a hash')
     return hash
   }
 
@@ -383,36 +432,40 @@ export default function ReceivePage() {
     return sendResult.hash
   }
 
-  async function bridgeBaseUSDC(amount: number) {
-    if (!chains.base.address) throw new Error('No Base wallet available')
+  async function bridgeEvmUSDC(chainId: EvmBridgeChainId, amount: number) {
+    const chain = chains[chainId]
+    const usdcAddress = EVM_USDC_ADDRESS[chainId] as `0x${string}`
+    const tokenMessenger = env.baseTokenMessenger as `0x${string}`
+    if (!chain.address) throw new Error(`No ${chain.label} wallet available`)
     const transferAmount = BigInt(Math.floor(amount * 1e6))
     if (transferAmount <= 0n) throw new Error('Amount must be greater than 0')
 
     const { maxFee, minFinalityThreshold } = await selectCctpTransferParams(
-      CCTP_DOMAIN.Base, CCTP_DOMAIN.Solana, transferAmount
+      CHAIN_CONFIG[chainId].cctpDomain, CCTP_DOMAIN.Solana, transferAmount
     )
     const solUsdcAta = solanaApi.getAssociatedTokenAddress(chains.solana.address)
     const mintRecipient = solanaAddressToBytes32(solUsdcAta)
     const zeroCaller = '0x0000000000000000000000000000000000000000000000000000000000000000' as `0x${string}`
 
-    // Approve TokenMessengerV2 to burn the user's Base USDC if allowance is insufficient.
     const allowanceData = encodeFunctionData({
       abi: ERC20_ALLOWANCE_ABI,
       functionName: 'allowance',
-      args: [chains.base.address as `0x${string}`, env.baseTokenMessenger as `0x${string}`],
+      args: [chain.address as `0x${string}`, tokenMessenger],
     })
-    const allowanceHex = await baseRpc('eth_call', [{ to: env.baseUsdcAddress, data: allowanceData }, 'latest'])
+    const allowanceHex = await evmRpc(chainId, 'eth_call', [{ to: usdcAddress, data: allowanceData }, 'latest'])
     const allowance = allowanceHex ? BigInt(allowanceHex) : 0n
     if (allowance < transferAmount) {
       const approveRes = await signBaseTransaction({
-        to: env.baseUsdcAddress,
+        chainId: EVM_CHAIN_ID[chainId],
+        sponsor: chainId !== 'arc',
+        to: usdcAddress,
         data: encodeFunctionData({
           abi: ERC20_APPROVE_ABI,
           functionName: 'approve',
-          args: [env.baseTokenMessenger as `0x${string}`, transferAmount],
+          args: [tokenMessenger, transferAmount],
         }),
       })
-      await waitForBaseTx(extractTxHash(approveRes))
+      await waitForEvmTx(chainId, extractTxHash(approveRes))
     }
 
     const txData = encodeFunctionData({
@@ -422,7 +475,7 @@ export default function ReceivePage() {
         transferAmount,
         CCTP_DOMAIN.Solana,
         mintRecipient,
-        env.baseUsdcAddress as `0x${string}`,
+        usdcAddress,
         zeroCaller,
         maxFee,
         minFinalityThreshold,
@@ -430,20 +483,23 @@ export default function ReceivePage() {
     })
 
     const depositRes = await signBaseTransaction({
-      to: env.baseTokenMessenger as `0x${string}`,
+      chainId: EVM_CHAIN_ID[chainId],
+      sponsor: chainId !== 'arc',
+      to: tokenMessenger,
       data: txData,
     })
     const hash = extractTxHash(depositRes)
     setBridgeTx(hash)
-    await waitForBaseTx(hash)
+    await waitForEvmTx(chainId, hash)
     setBridgeStatus('attesting')
 
-    const attestation = await pollAttestation(CCTP_DOMAIN.Base, hash)
+    const sourceDomain = CHAIN_CONFIG[chainId].cctpDomain
+    const attestation = await pollAttestation(sourceDomain, hash)
     if (!attestation?.message || !attestation?.attestation) {
       throw new Error('Circle attestation is missing message data')
     }
     await mintOnSolana(
-      CCTP_DOMAIN.Base,
+      sourceDomain,
       attestation.message as `0x${string}`,
       attestation.attestation as `0x${string}`,
     )
@@ -650,19 +706,15 @@ export default function ReceivePage() {
     return signature
   }
 
-  async function bridgeSolanaToBase(amount: number) {
-    if (!chains.base.address) throw new Error('No Base wallet available')
+  async function bridgeSolanaToEvm(chainId: EvmBridgeChainId, amount: number) {
+    const evmAddress = chains[chainId].address
+    if (!evmAddress) throw new Error(`No ${CHAIN_CONFIG[chainId].label} wallet available`)
 
-    const ethHex = await baseRpc('eth_getBalance', [chains.base.address, 'latest']).catch(() => null)
-    if (ethHex != null && BigInt(ethHex) === 0n) {
-      throw new Error(`You need some ETH on Base (${chains.base.address}) to pay the receive transaction.`)
-    }
-
-    const mintRecipient = Buffer.from(evmAddressToBytes32(chains.base.address).slice(2), 'hex')
+    const mintRecipient = Buffer.from(evmAddressToBytes32(evmAddress).slice(2), 'hex')
     const destinationCaller = Buffer.alloc(32)
     const sig = await burnUsdcOnSolana({
       amount,
-      destinationDomain: CCTP_DOMAIN.Base,
+      destinationDomain: CHAIN_CONFIG[chainId].cctpDomain,
       mintRecipient,
       destinationCaller,
     })
@@ -675,6 +727,8 @@ export default function ReceivePage() {
     }
 
     const receiveRes = await signBaseTransaction({
+      chainId: EVM_CHAIN_ID[chainId],
+      sponsor: chainId !== 'arc',
       to: env.baseMessageTransmitter as `0x${string}`,
       data: encodeFunctionData({
         abi: RECEIVE_MESSAGE_ABI,
@@ -685,11 +739,10 @@ export default function ReceivePage() {
         ],
       }),
     })
-    await waitForBaseTx(extractTxHash(receiveRes))
-    // Refresh the Base balance immediately after the mint lands.
-    const freshBase = await getBaseUsdcBalance(chains.base.address).catch(() => null)
-    if (freshBase != null) {
-      setChains((prev) => ({ ...prev, base: { ...prev.base, balance: String(freshBase) } }))
+    await waitForEvmTx(chainId, extractTxHash(receiveRes))
+    const freshEvm = await getEvmUsdcBalance(chainId, evmAddress).catch(() => null)
+    if (freshEvm != null) {
+      setChains((prev) => ({ ...prev, [chainId]: { ...prev[chainId], balance: String(freshEvm) } }))
     }
     const freshSol = await fetchSolanaUsdcBalance(chains.solana.address).catch(() => null)
     if (freshSol != null) {
@@ -835,7 +888,9 @@ export default function ReceivePage() {
     } else if (remoteDomain === CCTP_DOMAIN.Stellar) {
       remoteTokenBytes = Buffer.from(StrKey.decodeContract(env.stellarUsdcSac))
     } else {
-      throw new Error(`Unsupported CCTP source domain: ${remoteDomain}`)
+      const evmSource = evmBridgeChainIds.find((chainId) => CHAIN_CONFIG[chainId].cctpDomain === remoteDomain)
+      if (!evmSource) throw new Error(`Unsupported CCTP source domain: ${remoteDomain}`)
+      remoteTokenBytes = Buffer.from(evmAddressToBytes32(EVM_USDC_ADDRESS[evmSource]).slice(2), 'hex')
     }
     const [tokenPair] = PublicKey.findProgramAddressSync(
       [Buffer.from('token_pair'), Buffer.from(remoteDomainStr, 'utf8'), remoteTokenBytes],
@@ -910,50 +965,28 @@ export default function ReceivePage() {
     await connection.confirmTransaction(sig, 'confirmed')
   }
 
-  const getBaseUsdcBalance = useCallback(async (address: string): Promise<number> => {
-    try {
-      const res = await fetch(env.baseRpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'eth_call',
-          params: [{ to: env.baseUsdcAddress, data: `0x70a08231000000000000000000000000${address.slice(2)}` }, 'latest'],
-        }),
-      })
-      const data = await res.json()
-      return data?.result ? parseInt(data.result, 16) / 1e6 : 0
-    } catch { return 0 }
-  }, [])
-
-  const getStellarUsdcBalance = useCallback(async (address: string): Promise<number> => {
-    try {
-      const res = await fetch(`${env.stellarHorizonUrl}/accounts/${address}`)
-      const data = await res.json()
-      const usdcBal = (data.balances || []).find((b: any) => b.asset_code === 'USDC')
-      return usdcBal ? parseFloat(usdcBal.balance) : 0
-    } catch { return 0 }
-  }, [])
-
   const refreshChainBalances = useCallback(async () => {
-    const { solana, base, stellar } = chains
+    const { solana, stellar } = chains
     setBalancesLoading(true)
     try {
-      const [solBal, baseBal, stellarBal] = await Promise.all([
+      const [solBal, stellarBal, ...evmBals] = await Promise.all([
         solana.address ? fetchSolanaUsdcBalance(solana.address) : Promise.resolve(0),
-        base.address ? getBaseUsdcBalance(base.address) : Promise.resolve(0),
         stellar.address ? getStellarUsdcBalance(stellar.address) : Promise.resolve(0),
+        ...evmBridgeChainIds.map((chainId) => chains[chainId].address
+          ? getEvmUsdcBalance(chainId, chains[chainId].address).catch(() => 0)
+          : Promise.resolve(0)),
       ])
       setChains((prev) => ({
         ...prev,
         solana: { ...prev.solana, balance: String(solBal) },
-        base: { ...prev.base, balance: String(baseBal) },
         stellar: { ...prev.stellar, balance: String(stellarBal) },
+        ...Object.fromEntries(evmBridgeChainIds.map((chainId, index) => [chainId, { ...prev[chainId], balance: String(evmBals[index] || 0) }])),
       }))
       if (bridgeDirection === 'from-solana') setSolanaUsdcBalance(solBal)
     } finally {
       setBalancesLoading(false)
     }
-  }, [chains.solana.address, chains.base.address, chains.stellar.address, bridgeDirection, getBaseUsdcBalance, getStellarUsdcBalance])
+  }, [chains.solana.address, chains.base.address, chains.stellar.address, chains.polygon.address, chains.arc.address, bridgeDirection, getStellarUsdcBalance])
 
   useEffect(() => {
     if (!loggedIn) return
@@ -1018,7 +1051,7 @@ export default function ReceivePage() {
           <div>
             <h1 className="text-2xl font-bold text-black">Receive money</h1>
             <p className="text-sm text-gray-500 mt-1">
-              Share your address or bridge USDC between Solana, Base, and Stellar via Circle CCTP.
+              Share your address or bridge USDC between Solana, Base, Polygon, Arc, and Stellar via Circle CCTP.
             </p>
           </div>
         </div>
@@ -1107,7 +1140,7 @@ export default function ReceivePage() {
                                 <QrCode size={14} strokeWidth={2} />
                               </button>
                             )}
-                            {(chainId === 'base' || chainId === 'stellar') && chain.ready && (
+                            {chainId !== 'solana' && chain.ready && (
                               <WatchButton
                                 chainId={chainId}
                                 status={watchStatus[chainId]}
@@ -1141,7 +1174,7 @@ export default function ReceivePage() {
                     </div>
                     <div>
                       <p className="font-semibold text-black">{chains[showQrPanel].label} {showQrPanel !== 'solana' ? 'Deposit Address' : 'Address'}</p>
-                      <p className="text-xs text-gray-500">{watchStatus[showQrPanel as 'base' | 'stellar'] === 'watching' ? 'Watching for deposit…' : 'Scan or copy to receive'}</p>
+                      <p className="text-xs text-gray-500">{watchStatus[showQrPanel as BridgeChainId] === 'watching' ? 'Watching for deposit…' : 'Scan or copy to receive'}</p>
                     </div>
                   </div>
                   <button
@@ -1169,7 +1202,7 @@ export default function ReceivePage() {
                       Copy Address
                     </button>
                   </div>
-                  {watchStatus[showQrPanel as 'base' | 'stellar'] === 'deposit-detected' && (
+                  {showQrPanel !== 'solana' && watchStatus[showQrPanel] === 'deposit-detected' && (
                     <div className="w-full p-3 rounded-lg bg-green-50 border border-green-100 flex items-center gap-2 text-green-700">
                       <CheckCircle size={14} strokeWidth={2} />
                       <span className="text-sm font-medium">Deposit detected! Ready to bridge.</span>
@@ -1181,11 +1214,11 @@ export default function ReceivePage() {
 
             {/* Bridge Panel - always visible at bottom right */}
             <div className="bg-white border border-gray-200 rounded-2xl p-6">
-              <h3 className="text-lg font-bold text-black mb-4">Bridge USDC</h3>
+              <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-black"><StablecoinLogo symbol="USDC" size={22} />Bridge USDC</h3>
               <p className="text-sm text-gray-500 mb-4">
                 {bridgeDirection === 'to-solana'
                   ? 'Select the source chain, deposit USDC, then bridge to your Solana wallet.'
-                  : 'Move USDC from your Solana wallet to your Base or Stellar wallet via Circle CCTP.'}
+                  : 'Move USDC from your Solana wallet to Base, Polygon, Arc, or Stellar via Circle CCTP.'}
               </p>
 
               <div className="grid grid-cols-2 gap-2 mb-5 rounded-xl bg-gray-50 p-1">
@@ -1222,7 +1255,7 @@ export default function ReceivePage() {
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-2 block">Source Chain</label>
                     <div className="grid grid-cols-2 gap-3">
-                      {(['base', 'stellar'] as const).map((chainId) => {
+                      {bridgeChainIds.map((chainId) => {
                         const chain = chains[chainId]
                         const status = watchStatus[chainId]
                         const isSelected = selectedBridgeChain === chainId
@@ -1254,6 +1287,7 @@ export default function ReceivePage() {
                               />
                             </div>
                             <span className="text-sm font-medium text-black">{chain.label}</span>
+                            <span className="text-center text-[10px] text-gray-500">{chainId === 'arc' ? 'USDC gas' : chainId === 'stellar' ? 'XLM gas' : 'USDC / USDT paymaster'}</span>
                             <span className={`text-xs ${
                               status === 'watching' ? 'text-blue-600' :
                               status === 'deposit-detected' ? 'text-green-600' :
@@ -1275,7 +1309,7 @@ export default function ReceivePage() {
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-2 block">Destination Chain</label>
                     <div className="grid grid-cols-2 gap-3">
-                      {(['base', 'stellar'] as const).map((chainId) => {
+                      {bridgeChainIds.map((chainId) => {
                         const chain = chains[chainId]
                         const isSelected = selectedDestinationChain === chainId
                         const isReady = chain.ready
@@ -1302,6 +1336,7 @@ export default function ReceivePage() {
                               />
                             </div>
                             <span className="text-sm font-medium text-black">{chain.label}</span>
+                            <span className="text-center text-[10px] text-gray-500">{chainId === 'arc' ? 'USDC gas' : chainId === 'stellar' ? 'XLM gas' : 'USDC / USDT paymaster'}</span>
                             <span className="text-xs text-gray-400">
                               {isReady
                                 ? (chain.address ? `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}` : 'Ready')
@@ -1446,7 +1481,7 @@ function WatchButton({
   onStart, 
   onStop 
 }: { 
-  chainId: 'base' | 'stellar'
+  chainId: BridgeChainId
   status: BridgeStatus
   onStart: () => void
   onStop: () => void

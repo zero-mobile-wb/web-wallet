@@ -114,10 +114,14 @@ export function serverTxToUnified(t: any): UnifiedTx {
     amountText = `${fmtCrypto(t.amount)} ${assetUpper(t)}`
     if (t.details?.fiatAmount != null) fiatText = `→ ${fmtNgn(t.details.fiatAmount)}`
   } else if (t.kind === 'onramp' && isCryptoAsset(t)) {
-    // Onramp amount field is the NGN paid; crypto received is details.assetAmount.
-    amountText = fmtNgn(t.amount)
-    if (t.details?.assetAmount != null) {
-      fiatText = `≈ ${fmtCrypto(t.details.assetAmount)} ${String(t.details.assetCurrency || t.asset || '').toUpperCase()}`
+    // Lead with the stablecoin delivered; keep the Naira payment as context.
+    const assetAmount = Number(t.details?.assetAmount ?? t.details?.usdcAmount)
+    const assetSymbol = String(t.details?.assetCurrency || t.asset || 'USDC').toUpperCase()
+    if (assetAmount > 0 && CRYPTO_ASSETS.includes(assetSymbol)) {
+      amountText = `${fmtCrypto(assetAmount)} ${assetSymbol}`
+      fiatText = `Paid ${fmtNgn(t.amount)}`
+    } else {
+      amountText = fmtNgn(t.amount)
     }
   } else if (['airtime', 'data', 'giftcard', 'electricity'].includes(t.kind)) {
     amountText = `${fmtCrypto(t.amount)} ${assetUpper(t) || 'USDC'}`
@@ -140,7 +144,7 @@ export function serverTxToUnified(t: any): UnifiedTx {
     status: t.effectiveStatus || t.status || 'pending',
     date: t.createdAt || '',
     source: 'server',
-    asset: t.asset ?? null,
+    asset: t.kind === 'onramp' && t.details?.assetCurrency ? String(t.details.assetCurrency).toUpperCase() : t.asset ?? null,
     currency: t.currency ?? null,
     amountValue: t.amount ?? null,
     details: t.details || {},

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { Menu, Bell } from 'lucide-react'
 import { PrivyProvider, usePrivyAuth } from './lib/privy.tsx'
@@ -30,6 +30,8 @@ import SetupModal from './components/auth/ZerospendSetupModal'
 import Header from './components/layout/Header'
 import SquareMorphLoader from './components/SquareMorphLoader'
 import './App.css'
+
+const OnOffRampPage = lazy(() => import('./pages/OnOffRampPage'))
 
 function FullScreenLoader() {
   return (
@@ -141,6 +143,7 @@ export default function App() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/tokens" element={<TokensPage />} />
               <Route path="/wallet" element={<WalletPage />} />
+              <Route path="/ramp" element={<Suspense fallback={<FullScreenLoader />}><OnOffRampPage /></Suspense>} />
               <Route path="/bills" element={<BillsPage />} />
               <Route path="/airtime" element={<Navigate to="/bills" replace />} />
               <Route path="/receive" element={<ReceivePage />} />

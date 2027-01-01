@@ -50,13 +50,29 @@ export default function Dashboard() {
   const [ngnRate, setNgnRate] = useState<number>(1500)
   const [showNgn, setShowNgn] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let mounted = true
-    const load = async () => {
+    let refreshInProgress = false
+    const load = async (showPageLoader = false) => {
+      if (!showPageLoader && refreshInProgress) return
+      let skeletonTimeout: number | undefined
+      if (!showPageLoader) {
+        refreshInProgress = true
+        setRefreshing(true)
+        // Keep the dashboard responsive if any one provider/RPC is slow.
+        // The request continues and applies its fresh values when it finishes.
+        skeletonTimeout = window.setTimeout(() => {
+          if (mounted) setRefreshing(false)
+        }, 1500)
+      }
       try {
-        setLoading(true)
+        if (showPageLoader) {
+          setLoading(true)
+          setError(null)
+        }
         const hasSession = Boolean(token && isAuthenticated)
 
         // Only query Solana RPC with a real Solana address — a stale EVM
@@ -71,15 +87,16 @@ export default function Dashboard() {
         // profile → VA balance/txs (chained), Solana balances/activity,
         // server ledger transactions, and CoinGecko prices.
         const accountPromise = (async () => {
-          if (!hasSession) return { profile: null as any, vaBalance: null as { available?: number } | null, vaTxs: [] as any[] }
+          if (!hasSession) return { profile: null as any, vaBalance: null as { available?: number } | null, vaTxs: null as any[] | null }
           let profile: any = null
           try {
             profile = await fetchProfile(token!)
           } catch { /* profile fetch failed */ }
+          if (!profile) return { profile: null, vaBalance: null, vaTxs: null }
           const hasVA = Boolean(profile?.bitnobVirtualAccount?.account_number)
           const [vaBalance, vaTxs] = await Promise.all([
             hasVA ? zerospendApi.vaBalance(token!).catch(() => null) : Promise.resolve(null),
-            hasVA ? zerospendApi.vaTransactions(token!, 100).catch(() => [] as any[]) : Promise.resolve([] as any[]),
+            hasVA ? zerospendApi.vaTransactions(token!, 100).catch(() => null as any[] | null) : Promise.resolve([] as any[]),
           ])
           return { profile, vaBalance, vaTxs }
         })()
@@ -88,8 +105,8 @@ export default function Dashboard() {
         // must not block the activity list (and vice versa).
         const solanaPromise = hasSession && walletAddress
           ? Promise.all([
-              solanaApi.getTokenBalances(walletAddress).catch(() => []),
-              solanaApi.getRecentActivity(walletAddress, 50).catch(() => [] as ActivityItem[]),
+              solanaApi.getTokenBalances(walletAddress).catch(() => null),
+              solanaApi.getRecentActivity(walletAddress, 50).catch(() => null as ActivityItem[] | null),
             ])
           : Promise.resolve(null)
 
@@ -97,7 +114,7 @@ export default function Dashboard() {
         // merged with live Bitnob VA transactions, deduped by reference —
         // rendered with the same table + statuses as /transactions.
         const serverTxsPromise = hasSession
-          ? zerospendApi.transactions(token!, 200).catch(() => [] as any[])
+          ? zerospendApi.transactions(token!, 200).catch(() => null as any[] | null)
           : Promise.resolve([] as any[])
 
         // Live NGN per USD rate for the FX toggle (falls back to 1500).
@@ -109,7 +126,7 @@ export default function Dashboard() {
           accountPromise,
           solanaPromise,
           serverTxsPromise,
-          coingeckoApi.getPrices(),
+          coingeckoApi.getPrices().catch(() => null),
           ngnRatePromise,
         ])
 
@@ -122,7 +139,7 @@ export default function Dashboard() {
           // derives it; fall back to the user's credited balanceNGN.
           if (profile.bitnobVirtualAccount?.account_number) {
             setVaAccountNumber(profile.bitnobVirtualAccount.account_number)
-            setNgnBalance(vaBalance?.available || 0)
+            if (vaBalance) setNgnBalance(Number(vaBalance.available || 0))
           } else {
             setNgnBalance(0)
           }
@@ -130,39 +147,48 @@ export default function Dashboard() {
 
         if (solanaData) {
           const [balances, activity] = solanaData
-          const tokenList: TokenBalance[] = []
-          for (const b of balances) {
-            const logo = solanaApi.getTokenLogo(b.mint)
-            tokenList.push({
-              symbol: b.symbol,
-              name: logo?.name || b.symbol,
-              logoURI: logo?.logoURI || '',
-              amount: b.amount,
-            })
+          if (balances) {
+            const tokenList: TokenBalance[] = []
+            for (const b of balances) {
+              const logo = solanaApi.getTokenLogo(b.mint)
+              tokenList.push({
+                symbol: b.symbol,
+                name: logo?.name || b.symbol,
+                logoURI: logo?.logoURI || '',
+                amount: b.amount,
+              })
+            }
+            setTokenBalances(tokenList)
           }
-          setTokenBalances(tokenList)
-          setWeb3Txs(activity.map((a: ActivityItem) => onchainToUnified(a)))
+          if (activity) setWeb3Txs(activity.map((a: ActivityItem) => onchainToUnified(a)))
         }
 
         if (hasSession) {
-          setVirtualTxs(
-            mergeUnified(
-              (serverTxs as any[]).map(serverTxToUnified),
-              (vaTxs as any[]).map(vaTxToUnified),
-            )
-          )
+          setVirtualTxs((current) => mergeUnified(
+            serverTxs === null ? current.filter((tx) => tx.source === 'server') : (serverTxs as any[]).map(serverTxToUnified),
+            vaTxs === null ? current.filter((tx) => tx.source === 'va') : (vaTxs as any[]).map(vaTxToUnified),
+          ))
         }
 
-        setPrices(p)
+        if (p) setPrices(p)
         setNgnRate(rate)
       } catch (e: any) {
-        if (mounted) setError(e?.message || 'Failed to load wallet data')
+        if (mounted && showPageLoader) setError(e?.message || 'Failed to load wallet data')
       } finally {
-        if (mounted) setLoading(false)
+        if (skeletonTimeout !== undefined) window.clearTimeout(skeletonTimeout)
+        refreshInProgress = false
+        if (mounted) {
+          if (showPageLoader) setLoading(false)
+          else setRefreshing(false)
+        }
       }
     }
-    load()
-    return () => { mounted = false }
+    void load(true)
+    const interval = window.setInterval(() => { void load(false) }, 60_000)
+    return () => {
+      mounted = false
+      window.clearInterval(interval)
+    }
   }, [token, isAuthenticated, fetchProfile, privyUser?.walletAddress, account?.walletAddress])
 
   if (loading) {
@@ -186,7 +212,9 @@ export default function Dashboard() {
   const usdcBalance = tokenBalances.find(t => t.symbol === 'USDC')?.amount || 0
   const usdtBalance = tokenBalances.find(t => t.symbol === 'USDT')?.amount || 0
   const usdcLogo = tokenBalances.find(t => t.symbol === 'USDC')?.logoURI || COINGECKO_LOGOS.USDC
-  const usdtLogo = tokenBalances.find(t => t.symbol === 'USDT')?.logoURI || COINGECKO_LOGOS.USDT
+  // Use the same known-good Tether artwork as the wallet's stablecoin picker;
+  // token metadata can contain a stale or unavailable logoURI.
+  const usdtLogo = COINGECKO_LOGOS.USDT
   const usdcUsd = usdcBalance * prices.usdc
   const usdtUsd = usdtBalance * prices.usdt
   const totalUsd = usdcUsd + usdtUsd
@@ -289,6 +317,7 @@ export default function Dashboard() {
               logo={usdcLogo}
               showFiat={showNgn}
               onToggleFiat={() => setShowNgn((v) => !v)}
+              refreshing={refreshing}
             />
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
@@ -299,6 +328,7 @@ export default function Dashboard() {
               symbol="USDT"
               logo={usdtLogo}
               showFiat={showNgn}
+              refreshing={refreshing}
             />
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start bg-green-800 text-white rounded-xl p-5 sm:p-6">
@@ -311,13 +341,13 @@ export default function Dashboard() {
             </p>
           </div>
           <div className="shrink-0 basis-full lg:basis-auto snap-start">
-            <NairaBalanceCard balance={`₦${ngnBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} accountNumber={vaAccountNumber} />
+            <NairaBalanceCard balance={`₦${ngnBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} accountNumber={vaAccountNumber} refreshing={refreshing} />
           </div>
         </div>
 
         <div className="space-y-6">
           <ActivityChart data={chartData} />
-          <TransactionTable web3Txs={web3Txs.slice(0, 50)} virtualTxs={virtualTxs.slice(0, 50)} />
+          <TransactionTable web3Txs={web3Txs.slice(0, 50)} virtualTxs={virtualTxs.slice(0, 50)} refreshing={refreshing} />
         </div>
 
       </main>
