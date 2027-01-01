@@ -59,6 +59,7 @@ export default function Dashboard() {
     const load = async (showPageLoader = false) => {
       if (!showPageLoader && refreshInProgress) return
       let skeletonTimeout: number | undefined
+      let fullScreenTimeout: number | undefined
       if (!showPageLoader) {
         refreshInProgress = true
         setRefreshing(true)
@@ -71,7 +72,17 @@ export default function Dashboard() {
       try {
         if (showPageLoader) {
           setLoading(true)
+          setRefreshing(true)
           setError(null)
+          // Keep the branded full-screen loader brief. Slow RPC/provider calls
+          // continue in the background while the dashboard and its skeletons
+          // become available.
+          fullScreenTimeout = window.setTimeout(() => {
+            if (mounted) setLoading(false)
+          }, 1500)
+          skeletonTimeout = window.setTimeout(() => {
+            if (mounted) setRefreshing(false)
+          }, 4000)
         }
         const hasSession = Boolean(token && isAuthenticated)
 
@@ -176,10 +187,13 @@ export default function Dashboard() {
         if (mounted && showPageLoader) setError(e?.message || 'Failed to load wallet data')
       } finally {
         if (skeletonTimeout !== undefined) window.clearTimeout(skeletonTimeout)
+        if (fullScreenTimeout !== undefined) window.clearTimeout(fullScreenTimeout)
         refreshInProgress = false
         if (mounted) {
-          if (showPageLoader) setLoading(false)
-          else setRefreshing(false)
+          if (showPageLoader) {
+            setLoading(false)
+            setRefreshing(false)
+          } else setRefreshing(false)
         }
       }
     }

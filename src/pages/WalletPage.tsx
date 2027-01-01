@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 const RPC = env.rpcFastUrl
 const ONRAMP_FEE_RATE = 0.01
 const OFFRAMP_FEE_RATE = 0.01
-const MIN_ONRAMP_NGN = 1500
+const MIN_ONRAMP_NGN = 1800
 const BASE_TX_FEE_LAMPORTS = 5000
 
 const LOGO: Record<string, string> = {
@@ -41,10 +41,11 @@ type Deposit = {
   bank_name?: string
   address?: string
   reference?: string
-  feeUsdc?: number
+  feeAmount?: number
+  feeAsset?: 'USDC' | 'USDT'
   treasuryAddress?: string
   depositAmount?: number
-  totalUsdc?: number
+  totalAmount?: number
   receiveAddress?: string
   startingTokenBalance?: number
 }
@@ -271,7 +272,7 @@ export default function WalletPage() {
       // Flipeet status can lag delivery. Check the token balance at the actual
       // receiving address and compare it with the balance before this order.
       const receiveAddressForOrder = deposit.receiveAddress || privyAddress
-      const expectedAmount = Number(deposit.totalUsdc || 0)
+          const expectedAmount = Number(deposit.totalAmount || 0)
       if (receiveAddressForOrder && expectedAmount > 0 && deposit.startingTokenBalance !== undefined) {
         try {
           const c = new Connection(RPC, 'confirmed')
@@ -292,7 +293,7 @@ export default function WalletPage() {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [active, stepIndex, deposit.reference, deposit.feeUsdc, deposit.totalUsdc, deposit.receiveAddress, deposit.startingTokenBalance, asset, privyAddress])
+  }, [active, stepIndex, deposit.reference, deposit.feeAmount, deposit.totalAmount, deposit.receiveAddress, deposit.startingTokenBalance, asset, privyAddress])
 
   const flow = FLOWS[active]
   const isTrade = active === 'onramp' || active === 'offramp'
@@ -465,7 +466,7 @@ export default function WalletPage() {
     if (!token || !isAuthenticated) return setMsg({ ok: false, text: 'Set up ZeroSpend first.' })
     const destWallet = receiveAddress || privyAddress
     if (!destWallet) return setMsg({ ok: false, text: 'No Privy Solana wallet connected.' })
-    if (Number(tradeAmount) < 1500) return setMsg({ ok: false, text: 'Minimum onramp amount is ₦1,500' })
+    if (Number(tradeAmount) < MIN_ONRAMP_NGN) return setMsg({ ok: false, text: `Minimum onramp amount is ₦${MIN_ONRAMP_NGN.toLocaleString()}` })
     setBusy(true); setMsg(null); setStatus(2, 'loading')
     try {
       const mint = asset === 'USDC' ? env.solanaUsdcMint : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
@@ -484,18 +485,20 @@ export default function WalletPage() {
       })
       const d = res?.data?.data?.deposit ?? res?.deposit ?? {}
       const ref = res?.data?.data?.reference ?? res?.reference ?? ''
-      const feeUsdc = Number(res?.feeUsdc ?? res?.data?.feeUsdc ?? res?.zeroSpendFee?.amount ?? 0)
+      const feeAmount = Number(res?.feeAmount ?? res?.data?.feeAmount ?? res?.feeUsdc ?? res?.data?.feeUsdc ?? res?.zeroSpendFee?.amount ?? 0)
+      const feeAsset = String(res?.feeAsset ?? res?.data?.feeAsset ?? asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC'
       const treasuryAddress = res?.treasury?.address ?? res?.data?.treasury?.address ?? ''
-      const usdcAmount = Number(res?.usdcAmount ?? res?.data?.usdcAmount ?? res?.zeroSpendFee?.tradeAmount ?? 0)
+      const stablecoinAmount = Number(res?.stablecoinAmount ?? res?.data?.stablecoinAmount ?? res?.usdcAmount ?? res?.data?.usdcAmount ?? res?.zeroSpendFee?.tradeAmount ?? 0)
       setDeposit({
         account_number: d.account_number,
         account_name: d.account_name,
         bank_code: d.bank_code,
         bank_name: d.bank_name,
         reference: ref,
-        feeUsdc,
+        feeAmount,
+        feeAsset,
         treasuryAddress,
-        totalUsdc: usdcAmount,
+        totalAmount: stablecoinAmount,
         receiveAddress: destWallet,
         startingTokenBalance,
       })
@@ -528,7 +531,7 @@ export default function WalletPage() {
       setStatus(3, 'done')
       setSummaries((s) => ({ ...s, 3: <span>Paid ₦{Number(tradeAmount).toLocaleString()}</span> }))
       goTo(4)
-      setMsg({ ok: true, text: 'Payment sent. Once the USDC arrives, finalize the order.' })
+      setMsg({ ok: true, text: `Payment sent. Once the ${asset} arrives, finalize the order.` })
     } catch (e: any) {
       setStatus(3, 'error'); setMsg({ ok: false, text: e?.message || 'Payment failed' })
     } finally { setBusy(false) }
@@ -536,20 +539,22 @@ export default function WalletPage() {
 
   const payLater = () => {
     finishFlow()
-    setMsg({ ok: true, text: 'You can finalize your onramp from the banner once your USDC arrives.' })
+    setMsg({ ok: true, text: `You can finalize your onramp from the banner once your ${asset} arrives.` })
   }
 
   const payOnrampFee = async () => {
     if (!privyAddress) return setMsg({ ok: false, text: 'No Privy Solana wallet connected.' })
     if (!deposit.reference) return setMsg({ ok: false, text: 'Missing order reference.' })
-    const feeUsdc = Number(deposit.feeUsdc ?? estimateTradeFeeUsdc('onramp', tradeAmount))
+    const feeAmount = Number(deposit.feeAmount ?? estimateTradeFeeUsdc('onramp', tradeAmount))
+    const feeAsset = deposit.feeAsset || asset
     const treasuryAddress = deposit.treasuryAddress
-    if (!treasuryAddress || !(feeUsdc > 0)) return setMsg({ ok: false, text: 'No treasury fee for this order.' })
+    if (!treasuryAddress || !(feeAmount > 0)) return setMsg({ ok: false, text: 'No treasury fee for this order.' })
     setBusy(true); setMsg(null)
     try {
       const connection = new Connection(RPC, 'confirmed')
       const owner = new PublicKey(privyAddress)
-      const usdcMint = new PublicKey(env.solanaUsdcMint)
+      const feeMint = feeAsset === 'USDC' ? env.solanaUsdcMint : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+      const paymentTokenMint = new PublicKey(feeMint)
 
       let statusInfo: any = null
       try { statusInfo = await zerospendApi.orderStatus(deposit.reference) } catch { /* best-effort */ }
@@ -562,26 +567,26 @@ export default function WalletPage() {
         return
       }
 
-      // The USDC landed in the user's wallet if the order is done OR the
+      // The stablecoin landed in the user's wallet if the order is done OR the
       // wallet now holds at least the fee — don't block on a lagging status.
       const orderDone = /success|complete|confirmed|paid/.test(orderStatus)
-      let usdcBalance = 0
+      let stablecoinBalance = 0
       try {
-        const accounts = await connection.getParsedTokenAccountsByOwner(owner, { mint: usdcMint })
+        const accounts = await connection.getParsedTokenAccountsByOwner(owner, { mint: paymentTokenMint })
         for (const a of accounts.value || []) {
-          usdcBalance += Number((a.account.data as any)?.parsed?.info?.tokenAmount?.uiAmount || 0)
+          stablecoinBalance += Number((a.account.data as any)?.parsed?.info?.tokenAmount?.uiAmount || 0)
         }
       } catch { /* balance check is best-effort */ }
-      if (!orderDone && usdcBalance + 1e-9 < feeUsdc) {
+      if (!orderDone && stablecoinBalance + 1e-9 < feeAmount) {
         setOnrampOrderStatus(orderStatus || 'pending')
-        setMsg({ ok: false, text: `USDC hasn't arrived yet (status: ${orderStatus || 'pending'}). Waiting for it to land…` })
+        setMsg({ ok: false, text: `${feeAsset} hasn't arrived yet (status: ${orderStatus || 'pending'}). Waiting for it to land…` })
         return
       }
 
       const transfers: SplTransfer[] = [{
-        mint: env.solanaUsdcMint,
+        mint: feeMint,
         recipient: treasuryAddress,
-        amountRaw: Math.round(feeUsdc * 1e6),
+        amountRaw: Math.round(feeAmount * 1e6),
       }]
       const missingAtas = await countMissingDestinationAtas(connection, transfers)
       const solBalance = await connection.getBalance(owner).catch(() => 0)
@@ -589,8 +594,9 @@ export default function WalletPage() {
 
       let sig: string
       if (solBalance < neededLamports) {
-        // No SOL for gas — Kora covers the network fee, paid in USDC.
-        const res = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction })
+        // No SOL for gas — Kora sponsors SOL; its USDC-equivalent cost is
+        // included in the existing treasury fee transfer.
+        const res = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction, koraFeeRecipient: treasuryAddress, koraFeeMint: feeMint })
         sig = res.signature
       } else {
         const tx = new Transaction()
@@ -605,7 +611,7 @@ export default function WalletPage() {
       setStatus(4, 'done')
       setOnrampOrderStatus('successful')
       setOnrampUsdcReady(true)
-      setSummaries((s) => ({ ...s, 4: <span className="font-mono">{sig.slice(0, 8)}… · {feeUsdc} USDC</span> }))
+      setSummaries((s) => ({ ...s, 4: <span className="font-mono">{sig.slice(0, 8)}… · {feeAmount} {feeAsset}</span> }))
       try { await zerospendApi.orderStatus(deposit.reference) } catch { /* server verifies on next poll */ }
       finishFlow()
       setMsg({ ok: true, text: 'Onramp finalized.' })
@@ -638,11 +644,12 @@ export default function WalletPage() {
       })
       const d = res?.data?.data?.deposit ?? res?.deposit ?? {}
       const ref = res?.data?.data?.reference ?? res?.reference ?? ''
-      const feeUsdc = Number(res?.feeUsdc ?? res?.data?.feeUsdc ?? res?.zeroSpendFee?.amount ?? 0)
+      const feeAmount = Number(res?.feeAmount ?? res?.data?.feeAmount ?? res?.feeUsdc ?? res?.data?.feeUsdc ?? res?.zeroSpendFee?.amount ?? 0)
+      const feeAsset = String(res?.feeAsset ?? res?.data?.feeAsset ?? asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC'
       const treasuryAddress = res?.treasury?.address ?? res?.data?.treasury?.address ?? ''
       const depositAmount = Number(d.amount ?? tradeAmount)
-      const totalUsdc = Number(res?.totalUsdc ?? res?.data?.totalUsdc ?? depositAmount + feeUsdc)
-      setDeposit({ address: d.address, reference: ref, feeUsdc, treasuryAddress, depositAmount, totalUsdc })
+      const totalAmount = Number(res?.totalAmount ?? res?.data?.totalAmount ?? res?.totalUsdc ?? res?.data?.totalUsdc ?? depositAmount + feeAmount)
+      setDeposit({ address: d.address, reference: ref, feeAmount, feeAsset, treasuryAddress, depositAmount, totalAmount })
       setStatus(2, 'done')
       setSummaries((s) => ({ ...s, 2: <span className="font-mono break-all">{d.address || '—'}</span> }))
       setPin('')
@@ -664,16 +671,16 @@ export default function WalletPage() {
       const connection = new Connection(RPC, 'confirmed')
       const owner = new PublicKey(privyAddress)
       const depositAmount = Number(deposit.depositAmount ?? tradeAmount)
-      const feeUsdc = Number(deposit.feeUsdc ?? estimateTradeFeeUsdc('offramp', tradeAmount))
+      const feeAmount = Number(deposit.feeAmount ?? estimateTradeFeeUsdc('offramp', tradeAmount))
       const assetMint = asset === 'USDC' ? env.solanaUsdcMint : 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
       const transfers: SplTransfer[] = [
         { mint: assetMint, recipient: deposit.address, amountRaw: Math.round(depositAmount * 1e6) },
       ]
-      if (feeUsdc > 0 && deposit.treasuryAddress) {
+      if (feeAmount > 0 && deposit.treasuryAddress) {
         transfers.push({
-          mint: env.solanaUsdcMint,
+          mint: assetMint,
           recipient: deposit.treasuryAddress,
-          amountRaw: Math.round(feeUsdc * 1e6),
+          amountRaw: Math.round(feeAmount * 1e6),
         })
       }
 
@@ -683,8 +690,9 @@ export default function WalletPage() {
 
       let sig: string
       if (solBalance < neededLamports) {
-        // No SOL for gas — Kora covers the network fee, paid in USDC.
-        const res = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction })
+        // No SOL for gas — Kora sponsors SOL; its USDC-equivalent cost is
+        // included in the existing treasury fee transfer.
+        const res = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction, koraFeeRecipient: deposit.treasuryAddress, koraFeeMint: assetMint })
         sig = res.signature
       } else {
         const tx = new Transaction()
@@ -698,7 +706,7 @@ export default function WalletPage() {
 
       setStatus(3, 'done')
       setSummaries((s) => ({ ...s, 3: <span className="font-mono">{sig.slice(0, 8)}…</span> }))
-      setMsg({ ok: true, text: `Sent ${depositAmount} ${asset} + ${feeUsdc} USDC fee. Verifying…` })
+      setMsg({ ok: true, text: `Sent ${depositAmount} ${asset} + ${feeAmount} ${asset} fee. Verifying…` })
       setTimeout(() => verifyOfframp(), 2000)
     } catch (e: any) {
       setStatus(3, 'error'); setMsg({ ok: false, text: e?.message || 'Send failed' })
@@ -779,7 +787,7 @@ export default function WalletPage() {
       const neededLamports = BASE_TX_FEE_LAMPORTS + missingAtas * ATA_RENT_LAMPORTS
 
       if (solBalance < neededLamports) {
-        // No SOL for gas — Kora covers the network fee, paid in USDC.
+        // No SOL for gas — Kora covers the network fee, paid in the selected stablecoin.
         setStatus(2, 'loading')
         const res = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction })
         setStatus(2, 'done')
@@ -958,16 +966,17 @@ export default function WalletPage() {
             {Number(tradeAmount) > 0 && (() => {
               const kind = active === 'onramp' ? 'onramp' : 'offramp'
               const fee = estimateTradeFeeUsdc(kind, tradeAmount)
+              const feeAsset = asset
               const feeNgn = rate ? fee * rate : null
               return (
                 <div className="mb-3">
                   <p className="text-xs text-gray-500">
-                    Fee (1% in USDC): <span className="font-semibold text-black">{fee.toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span>
+                    Fee (1% in {feeAsset}): <span className="font-semibold text-black">{fee.toLocaleString(undefined, { maximumFractionDigits: 6 })} {feeAsset}</span>
                     {feeNgn ? <> (≈ ₦{feeNgn.toLocaleString(undefined, { maximumFractionDigits: 2 })})</> : null}
                   </p>
                   {kind === 'offramp' && (
                     <p className="text-xs text-gray-500 mt-1">
-                      Total you send: <span className="font-semibold text-black">{(Number(tradeAmount) + fee).toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span> — {Number(tradeAmount)} to Flipeet + {fee} fee (gas paid in USDC if you have no SOL).
+                      Total you send: <span className="font-semibold text-black">{(Number(tradeAmount) + fee).toLocaleString(undefined, { maximumFractionDigits: 6 })} {feeAsset}</span> — {Number(tradeAmount)} to Flipeet + {fee} fee (gas paid in {feeAsset} if you have no SOL).
                     </p>
                   )}
                 </div>
@@ -1044,8 +1053,8 @@ export default function WalletPage() {
               )}
               <p className="text-xs text-gray-500 mb-3">Pay from your ZeroSpend Naira balance, or transfer from any Nigerian bank to the account above.</p>
               <p className="text-xs text-gray-500 mb-3">
-                After the USDC arrives, finalize the order (1% fee:{' '}
-                <span className="font-semibold text-black">{(deposit.feeUsdc ?? estimateTradeFeeUsdc('onramp', tradeAmount)).toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span>).
+                After the {asset} arrives, finalize the order (1% fee:{' '}
+                <span className="font-semibold text-black">{Number(deposit.feeAmount ?? estimateTradeFeeUsdc('onramp', tradeAmount)).toLocaleString(undefined, { maximumFractionDigits: 6 })} {deposit.feeAsset || asset}</span>).
               </p>
               <button onClick={payFromBalance} disabled={busy} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">{busy ? 'Paying…' : `Pay ₦${Number(tradeAmount).toLocaleString()} from balance`}</button>
             </>
@@ -1075,16 +1084,17 @@ export default function WalletPage() {
               </span>
             </p>
             {(() => {
-              const feeUsdc = Number(deposit.feeUsdc ?? estimateTradeFeeUsdc('offramp', tradeAmount))
+              const feeAmount = Number(deposit.feeAmount ?? estimateTradeFeeUsdc('offramp', tradeAmount))
+              const feeAsset = deposit.feeAsset || asset
               const depositAmount = Number(deposit.depositAmount ?? tradeAmount)
               return (
                 <>
                   <p className="text-xs text-gray-500 mb-1">
-                    Fee (1% in USDC): <span className="font-semibold text-black">{feeUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span>
-                    {rate ? <> (≈ ₦{(feeUsdc * rate).toLocaleString(undefined, { maximumFractionDigits: 0 })})</> : null}
+                    Fee (1% in {feeAsset}): <span className="font-semibold text-black">{feeAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })} {feeAsset}</span>
+                    {rate ? <> (≈ ₦{(feeAmount * rate).toLocaleString(undefined, { maximumFractionDigits: 0 })})</> : null}
                   </p>
                   <p className="text-xs text-gray-500 mb-3">
-                    Total you send: <span className="font-semibold text-black">{(depositAmount + feeUsdc).toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span> — Flipeet gets {depositAmount} {asset}, fee {feeUsdc} USDC (gas in USDC if you have no SOL).
+                    Total you send: <span className="font-semibold text-black">{(depositAmount + feeAmount).toLocaleString(undefined, { maximumFractionDigits: 6 })} {asset}</span> — Flipeet gets {depositAmount} {asset}, fee {feeAmount} {feeAsset} (gas in {feeAsset} if you have no SOL).
                   </p>
                 </>
               )
@@ -1108,7 +1118,8 @@ export default function WalletPage() {
         return null
       case 'fee': {
         if (active !== 'onramp') return null
-        const feeUsdc = Number(deposit.feeUsdc ?? estimateTradeFeeUsdc('onramp', tradeAmount))
+        const feeAmount = Number(deposit.feeAmount ?? estimateTradeFeeUsdc('onramp', tradeAmount))
+        const feeAsset = deposit.feeAsset || asset
         const status = String(onrampOrderStatus || '').toLowerCase()
         const ready = status === 'successful' || onrampUsdcReady
         return (
@@ -1122,7 +1133,7 @@ export default function WalletPage() {
             </p>
             <div className="mb-3 flex items-center justify-between text-xs">
               <span className="text-gray-500">Fee</span>
-              <span className="font-semibold text-black">{feeUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })} USDC</span>
+              <span className="font-semibold text-black">{feeAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })} {feeAsset}</span>
             </div>
             <button onClick={payOnrampFee} disabled={busy || status === 'failed'} className="w-full bg-green-800 text-white py-3 rounded-lg font-medium hover:bg-green-900 disabled:opacity-60">
               {busy ? 'Working…' : 'Finalize'}

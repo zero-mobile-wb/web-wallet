@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
 import { useSearchParams } from 'react-router-dom'
 import { Connection, PublicKey, Transaction } from '@solana/web3.js'
-import { AlertCircle, ArrowDownLeft, ArrowUpRight, CheckCircle2, ChevronDown, Clock3, Info, RefreshCw, Search, ShieldCheck, Wallet } from 'lucide-react'
+import { AlertCircle, ArrowDownLeft, ArrowUpRight, Check, CheckCircle2, ChevronDown, Clock3, Copy, Info, RefreshCw, Search, ShieldCheck, Wallet } from 'lucide-react'
 import { mapPrivyUser, isSolanaAddress, usePrivyChains } from '../lib/privy.tsx'
 import { useAuth } from '../contexts/AuthContext'
 import { zerospendApi } from '../services/zerospend'
@@ -14,7 +14,7 @@ import StablecoinLogo from '../components/StablecoinLogo'
 
 const RPC = env.rpcFastUrl
 const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
-const MIN_NGN = 1500
+const MIN_NGN = 1800
 const FEE_RATE = 0.01
 const BASE_TX_FEE_LAMPORTS = 5000
 
@@ -28,7 +28,9 @@ type ActiveOrder = {
   asset: Asset
   amount: number
   receiveAmount: number
-  feeUsdc: number
+  feeAmount: number
+  feeAsset: Asset
+  koraFeeAmount?: number
   treasuryAddress: string
   depositAddress?: string
   depositAccount?: { bankName: string; accountName: string; accountNumber: string; bankCode: string }
@@ -132,6 +134,7 @@ export default function OnOffRampPage() {
   const [tokenBalances, setTokenBalances] = useState<Record<Asset, number | null>>({ USDC: null, USDT: null })
   const [balanceLoading, setBalanceLoading] = useState(false)
   const [balanceError, setBalanceError] = useState('')
+  const [vaCopied, setVaCopied] = useState(false)
   const [banks, setBanks] = useState<Array<{ name: string; code: string }>>([])
   const [banksLoading, setBanksLoading] = useState(true)
   const [banksError, setBanksError] = useState('')
@@ -149,8 +152,8 @@ export default function OnOffRampPage() {
   const [feeBusyRef, setFeeBusyRef] = useState('')
 
   const numericAmount = Number(amount)
-  const feeUsdc = quote ? Math.round((mode === 'buy' ? quote.receive : numericAmount) * FEE_RATE * 1e6) / 1e6 : 0
-  const sellTotalUsdc = mode === 'sell' ? Math.round((numericAmount + feeUsdc) * 1e6) / 1e6 : 0
+  const feeAmount = quote ? Math.round((mode === 'buy' ? quote.receive : numericAmount) * FEE_RATE * 1e6) / 1e6 : 0
+  const sellTotal = mode === 'sell' ? Math.round((numericAmount + feeAmount) * 1e6) / 1e6 : 0
   const userVa = account?.bitnobVirtualAccount || account?.virtualAccount
   const vaBankMatch = userVa?.bank_name
     ? banks.find((bank) => sameInstitution(bank.name, userVa.bank_name)) ||
@@ -167,9 +170,7 @@ export default function OnOffRampPage() {
   ]
   const filteredBanks = bankOptions.filter((bank) => bank.name.toLowerCase().includes(bankSearch.trim().toLowerCase()))
   const sellMeetsMinimum = mode !== 'sell' || numericAmount >= 1
-  const sellBalancesEnough = asset === 'USDC'
-    ? tokenBalances.USDC !== null && tokenBalances.USDC >= numericAmount + feeUsdc
-    : tokenBalances.USDT !== null && tokenBalances.USDT >= numericAmount && tokenBalances.USDC !== null && tokenBalances.USDC >= feeUsdc
+  const sellBalancesEnough = tokenBalances[asset] !== null && tokenBalances[asset]! >= numericAmount + feeAmount
 
   const refreshBalances = useCallback(async () => {
     if (!token) return
@@ -223,7 +224,8 @@ export default function OnOffRampPage() {
               rawStatus: status?.rawStatus || savedOrder.rawStatus,
               treasuryStatus: status?.treasuryStatus || savedOrder.treasuryStatus,
               treasuryAddress: status?.treasury?.address || savedOrder.treasuryAddress,
-              feeUsdc: Number(status?.feeUsdc || savedOrder.feeUsdc),
+              feeAmount: Number(status?.feeAmount ?? status?.feeUsdc ?? savedOrder.feeAmount),
+              feeAsset: String(status?.feeAsset || savedOrder.feeAsset || savedOrder.asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
               feePaymentPending: savedOrder.feePaymentPending,
             }
           }
@@ -243,8 +245,9 @@ export default function OnOffRampPage() {
               mode: 'buy',
               asset: String(row.asset || 'USDC').toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
               amount: Number(row.amount || 0),
-              receiveAmount: Number(details.usdcAmount || details.assetAmount || 0),
-              feeUsdc: Number(details.feeUsdc || 0),
+              receiveAmount: Number(details.stablecoinAmount || details.usdcAmount || details.assetAmount || 0),
+              feeAmount: Number(details.feeAmount ?? details.feeUsdc ?? 0),
+              feeAsset: String(details.feeAsset || row.asset || 'USDC').toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
               treasuryAddress: String(details.treasuryAddress || ''),
               depositAccount: details.accountNumber ? {
                 bankName: String(details.bankName || 'Flipeet'),
@@ -414,11 +417,12 @@ export default function OnOffRampPage() {
           rawStatus: status?.rawStatus || current.rawStatus,
           treasuryStatus: status?.treasuryStatus || current.treasuryStatus,
           treasuryAddress: status?.treasury?.address || current.treasuryAddress,
-          feeUsdc: Number(status?.feeUsdc || current.feeUsdc),
+          feeAmount: Number(status?.feeAmount ?? status?.feeUsdc ?? current.feeAmount),
+          feeAsset: String(status?.feeAsset || current.feeAsset || current.asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
           deliveryDetected,
           feePaymentPending: feeReceived ? false : current.feePaymentPending,
         } : current)
-        if ((activeOrder.mode === 'buy' && deliveryDetected && (feeReceived || !(Number(status?.feeUsdc || activeOrder.feeUsdc) > 0))) ||
+        if ((activeOrder.mode === 'buy' && deliveryDetected && (feeReceived || !(Number(status?.feeAmount ?? status?.feeUsdc ?? activeOrder.feeAmount) > 0))) ||
           /failed|expire|cancel/.test(rawStatus)) {
           void refreshBalances()
           return
@@ -443,14 +447,28 @@ export default function OnOffRampPage() {
     setAccountName('')
   }
 
-  const confirmTokenTransfer = async (owner: PublicKey, transfers: SplTransfer[]) => {
+  const confirmTokenTransfer = async (
+    owner: PublicKey,
+    transfers: SplTransfer[],
+    onGasFeeEstimate?: (feeAmount: number) => void,
+    koraFeeRecipient?: string,
+    koraFeeMint?: string,
+  ) => {
     const connection = new Connection(RPC, 'confirmed')
     const missingAtas = await countMissingDestinationAtas(connection, transfers)
     const solBalance = await connection.getBalance(owner).catch(() => 0)
     const neededLamports = BASE_TX_FEE_LAMPORTS + missingAtas * ATA_RENT_LAMPORTS
     if (solBalance < neededLamports) {
-      const result = await sendGaslessTransfers({ connection, owner, transfers, signTransaction: signSolanaTransaction })
-      return result.signature
+      const result = await sendGaslessTransfers({
+        connection,
+        owner,
+        transfers,
+        signTransaction: signSolanaTransaction,
+        onFeeEstimate: onGasFeeEstimate,
+        koraFeeRecipient,
+        koraFeeMint,
+      })
+      return { signature: result.signature, koraFeeAmount: result.gasFeeRaw / 1e6 }
     }
     const transaction = new Transaction()
     for (const instruction of await buildSplTransferInstructions(connection, owner, owner, transfers)) transaction.add(instruction)
@@ -459,7 +477,7 @@ export default function OnOffRampPage() {
     const signed = await signSolanaTransaction(transaction)
     const signature = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: true })
     await connection.confirmTransaction(signature, 'confirmed')
-    return signature
+    return { signature, koraFeeAmount: 0 }
   }
 
   const sendOfframpTokens = async (order: ActiveOrder) => {
@@ -468,12 +486,18 @@ export default function OnOffRampPage() {
     const transfers: SplTransfer[] = [{
       mint: tokenMint(order.asset), recipient: order.depositAddress, amountRaw: Math.round(order.amount * 1e6),
     }]
-    if (order.feeUsdc > 0 && order.treasuryAddress) {
-      transfers.push({ mint: env.solanaUsdcMint, recipient: order.treasuryAddress, amountRaw: Math.round(order.feeUsdc * 1e6) })
+    if (order.feeAmount > 0 && order.treasuryAddress) {
+      transfers.push({ mint: tokenMint(order.feeAsset), recipient: order.treasuryAddress, amountRaw: Math.round(order.feeAmount * 1e6) })
     }
-    const signature = await confirmTokenTransfer(owner, transfers)
+    let koraFeeAmount: number | undefined
+    const { signature } = await confirmTokenTransfer(owner, transfers, (estimatedFee) => {
+      koraFeeAmount = estimatedFee
+      setActiveOrder((current) => current?.reference === order.reference
+        ? { ...current, koraFeeAmount: estimatedFee }
+        : current)
+    }, order.treasuryAddress, tokenMint(order.feeAsset))
     setNotice(`Sent ${formatToken(order.amount, order.asset)}. Tracking payout now.`)
-    setActiveOrder({ ...order, paymentSent: true, status: order.status || 'processing' })
+    setActiveOrder({ ...order, koraFeeAmount, paymentSent: true, status: order.status || 'processing' })
     setTimeout(() => { void refreshBalances() }, 2500)
     return signature
   }
@@ -487,18 +511,15 @@ export default function OnOffRampPage() {
     if (!quote) return setError('Wait for a live quote before continuing.')
     if (pin.length !== 4) return setError('Enter your 4-digit ZeroSpend PIN.')
     if (mode === 'buy') {
-      if (numericAmount < MIN_NGN) return setError('The minimum buy is ₦1,500.')
+      if (numericAmount < MIN_NGN) return setError(`The minimum buy is ₦${MIN_NGN.toLocaleString()}.`)
       if (balanceNgn === null) return setError('We could not check your Naira balance. Refresh balances and try again.')
       if (balanceNgn < numericAmount) return setError(`Your Naira balance is ${formatNgn(balanceNgn)}. Add funds before buying.`)
     } else {
       if (!selectedBank || !accountName || !/^\d{10}$/.test(accountNumber)) return setError('Choose a bank and confirm the account name first.')
       if (numericAmount < 1) return setError(`The minimum sale is 1 ${asset}.`)
       const selectedBalance = tokenBalances[asset]
-      const feeBalance = asset === 'USDC' ? selectedBalance : tokenBalances.USDC
-      if (selectedBalance === null || feeBalance === null) return setError('We could not check your token balance. Refresh balances and try again.')
-      if (selectedBalance < numericAmount) return setError(`Your ${asset} balance is too low for this sale.`)
-      if (asset === 'USDC' && selectedBalance < numericAmount + feeUsdc) return setError(`You need ${formatToken(numericAmount + feeUsdc, 'USDC')} for the sale and fee.`)
-      if (feeBalance < feeUsdc) return setError(`You need ${formatToken(feeUsdc, 'USDC')} for the ZeroSpend fee.`)
+      if (selectedBalance === null) return setError('We could not check your token balance. Refresh balances and try again.')
+      if (selectedBalance < numericAmount + feeAmount) return setError(`You need ${formatToken(numericAmount + feeAmount, asset)} for the sale and 1% fee, plus any Kora gas amount if you have no SOL.`)
     }
 
     setBusy(true)
@@ -510,11 +531,8 @@ export default function OnOffRampPage() {
         if (availableNgn < numericAmount) throw new Error(`Your Naira balance is ${formatNgn(availableNgn)}. Add funds before buying.`)
       } else {
         const freshSelectedBalance = await readTokenBalance(walletAddress, tokenMint(asset))
-        const freshUsdcBalance = asset === 'USDC' ? freshSelectedBalance : await readTokenBalance(walletAddress, env.solanaUsdcMint)
-        setTokenBalances((current) => ({ ...current, [asset]: freshSelectedBalance, USDC: freshUsdcBalance }))
-        const enough = asset === 'USDC'
-          ? freshSelectedBalance >= numericAmount + feeUsdc
-          : freshSelectedBalance >= numericAmount && freshUsdcBalance >= feeUsdc
+        setTokenBalances((current) => ({ ...current, [asset]: freshSelectedBalance }))
+        const enough = freshSelectedBalance >= numericAmount + feeAmount
         if (!enough) throw new Error('Your wallet balance is too low for the amount and fee. Add funds before selling.')
       }
       const { twoFactorToken } = await zerospendApi.authorize2FA(token, 'pin', pin)
@@ -535,8 +553,9 @@ export default function OnOffRampPage() {
           mode: 'buy',
           asset,
           amount: numericAmount,
-          receiveAmount: Number(response?.usdcAmount ?? data?.usdcAmount ?? quote.receive),
-          feeUsdc: Number(response?.feeUsdc ?? data?.feeUsdc ?? feeUsdc),
+          receiveAmount: Number(response?.stablecoinAmount ?? data?.stablecoinAmount ?? response?.usdcAmount ?? data?.usdcAmount ?? quote.receive),
+          feeAmount: Number(response?.feeAmount ?? data?.feeAmount ?? response?.feeUsdc ?? data?.feeUsdc ?? feeAmount),
+          feeAsset: String(response?.feeAsset ?? data?.feeAsset ?? asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
           treasuryAddress: response?.treasury?.address || data?.treasury?.address || '',
           depositAccount: {
             bankName: deposit.bank_name || 'Flipeet',
@@ -581,7 +600,8 @@ export default function OnOffRampPage() {
           asset,
           amount: Number(deposit.amount || numericAmount),
           receiveAmount: quote.receive,
-          feeUsdc: Number(response?.feeUsdc ?? data?.feeUsdc ?? feeUsdc),
+          feeAmount: Number(response?.feeAmount ?? data?.feeAmount ?? response?.feeUsdc ?? data?.feeUsdc ?? feeAmount),
+          feeAsset: String(response?.feeAsset ?? data?.feeAsset ?? asset).toUpperCase() === 'USDT' ? 'USDT' : 'USDC',
           treasuryAddress: response?.treasury?.address || data?.treasury?.address || '',
           depositAddress: deposit.address || '',
           accountNumber: `••${accountNumber.slice(-4)}`,
@@ -592,8 +612,7 @@ export default function OnOffRampPage() {
         }
         setActiveOrder(order)
         const selectedBalance = tokenBalances[asset] || 0
-        const usdcBalance = tokenBalances.USDC || 0
-        if ((asset === 'USDC' && selectedBalance < order.amount + order.feeUsdc) || (asset === 'USDT' && (selectedBalance < order.amount || usdcBalance < order.feeUsdc))) {
+        if (selectedBalance < order.amount + order.feeAmount) {
           setError('Your balance changed before the order was created. Add funds, then retry the send below.')
         } else {
           await sendOfframpTokens(order)
@@ -608,7 +627,7 @@ export default function OnOffRampPage() {
   }
 
   const payOnrampFee = async (order: ActiveOrder) => {
-    if (!walletAddress || !order.treasuryAddress || !(order.feeUsdc > 0)) return
+    if (!walletAddress || !order.treasuryAddress || !(order.feeAmount > 0)) return
     setFeeBusyRef(order.reference)
     setError('')
     try {
@@ -618,17 +637,25 @@ export default function OnOffRampPage() {
         setNotice('Trade complete. Your fee has already been confirmed.')
         return
       }
-      const balance = await readTokenBalance(walletAddress, env.solanaUsdcMint)
-      if (balance < order.feeUsdc) throw new Error(`Your USDC balance is too low. You need ${formatToken(order.feeUsdc, 'USDC')} for the fee.`)
-      const signature = await confirmTokenTransfer(new PublicKey(walletAddress), [{
-        mint: env.solanaUsdcMint,
+      const mint = tokenMint(order.feeAsset)
+      const balance = await readTokenBalance(walletAddress, mint)
+      if (balance < order.feeAmount) throw new Error(`Your ${order.feeAsset} balance is too low. You need ${formatToken(order.feeAmount, order.feeAsset)} for the fee.`)
+      let koraFeeAmount: number | undefined
+      const { signature } = await confirmTokenTransfer(new PublicKey(walletAddress), [{
+        mint,
         recipient: order.treasuryAddress,
-        amountRaw: Math.round(order.feeUsdc * 1e6),
-      }])
+        amountRaw: Math.round(order.feeAmount * 1e6),
+      }], (estimatedFee) => {
+        koraFeeAmount = estimatedFee
+        setActiveOrder((current) => current?.reference === order.reference
+          ? { ...current, koraFeeAmount: estimatedFee }
+          : current)
+      }, order.treasuryAddress, mint)
       setActiveOrder((current) => current?.reference === order.reference
-        ? { ...current, feePaymentPending: true, feeSignature: signature }
+        ? { ...current, koraFeeAmount, feePaymentPending: true, feeSignature: signature }
         : current)
-      setNotice(`Fee sent. Transaction ${signature.slice(0, 8)}…`)
+      const totalFeeAmount = Math.round((order.feeAmount + (koraFeeAmount || 0)) * 1e6) / 1e6
+      setNotice(`${koraFeeAmount === undefined ? 'ZeroSpend fee' : 'Combined ZeroSpend and Kora fee'} sent (${formatToken(totalFeeAmount, order.feeAsset)}). Transaction ${signature.slice(0, 8)}…`)
     } catch (e: any) {
       setError(e?.message || 'Could not pay the fee. Check your balance and try again.')
     } finally {
@@ -694,7 +721,7 @@ export default function OnOffRampPage() {
       : numericAmount > 0 && sellMeetsMinimum && !!selectedBank && !!accountName && sellBalancesEnough)
 
   const currentStatus = activeOrder?.status || ''
-  const activeFeeDue = activeOrder?.mode === 'buy' && activeOrder.deliveryDetected && activeOrder.feeUsdc > 0 && activeOrder.treasuryStatus !== 'received'
+  const activeFeeDue = activeOrder?.mode === 'buy' && activeOrder.deliveryDetected && activeOrder.feeAmount > 0 && activeOrder.treasuryStatus !== 'received'
   const activeTradeComplete = activeOrder?.mode === 'buy'
     ? Boolean(activeOrder.deliveryDetected)
     : /success|complete|succeed|confirm|paid/.test(currentStatus)
@@ -704,7 +731,7 @@ export default function OnOffRampPage() {
       ? 'Stablecoin received'
       : statusLabel(currentStatus)
   const activeTrackingComplete = activeOrder && (activeOrder.mode === 'buy'
-    ? activeOrder.deliveryDetected && (activeOrder.feeUsdc <= 0 || activeOrder.treasuryStatus === 'received')
+    ? activeOrder.deliveryDetected && (activeOrder.feeAmount <= 0 || activeOrder.treasuryStatus === 'received')
     : /success|complete|succeed|confirm|paid|fail|expire|cancel/.test(currentStatus))
 
   return (
@@ -732,18 +759,20 @@ export default function OnOffRampPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="ramp-asset" className="block text-xs font-semibold text-gray-700">Stablecoin</label>
-              <div className="relative">
-                <StablecoinLogo symbol={asset} size={22} className="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2" />
-                <select id="ramp-asset" value={asset} onChange={(event) => setAsset(event.target.value as Asset)} className={`${inputCls} pl-12`} disabled={busy}>
-                  <option value="USDC">USDC · USD Coin</option>
-                  <option value="USDT">USDT · Tether</option>
-                </select>
+              <div id="ramp-asset" className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Choose stablecoin">
+                {([{ symbol: 'USDC', label: 'USD Coin' }, { symbol: 'USDT', label: 'Tether' }] as const).map(({ symbol, label }) => (
+                  <button key={symbol} type="button" role="radio" aria-checked={asset === symbol} onClick={() => setAsset(symbol)} disabled={busy}
+                    className={`flex min-h-12 items-center gap-2 rounded-lg border px-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700 disabled:cursor-not-allowed disabled:opacity-60 ${asset === symbol ? 'border-green-700 bg-green-50 text-gray-950' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'}`}>
+                    <StablecoinLogo symbol={symbol} size={24} />
+                    <span><span className="block text-sm font-semibold">{symbol}</span><span className="block text-[11px] text-gray-500">{label}</span></span>
+                  </button>
+                ))}
               </div>
             </div>
             <div className="space-y-1.5">
               <label htmlFor="ramp-amount" className="block text-xs font-semibold text-gray-700">{mode === 'buy' ? 'You pay (NGN)' : `You sell (${asset})`}</label>
-              <input id="ramp-amount" value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ''))} className={inputCls} inputMode="decimal" autoComplete="off" placeholder={mode === 'buy' ? '1,500 minimum' : '1 minimum'} disabled={busy} required aria-describedby="ramp-amount-help" />
-              <p id="ramp-amount-help" className="text-xs text-gray-500">{mode === 'buy' ? 'Minimum buy is ₦1,500.' : `Minimum sale is 1 ${asset}.`}</p>
+              <input id="ramp-amount" value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ''))} className={inputCls} inputMode="decimal" autoComplete="off" placeholder={mode === 'buy' ? `${MIN_NGN.toLocaleString()} minimum` : '1 minimum'} disabled={busy} required aria-describedby="ramp-amount-help" />
+              <p id="ramp-amount-help" className="text-xs text-gray-500">{mode === 'buy' ? `Minimum buy is ₦${MIN_NGN.toLocaleString()}.` : `Minimum sale is 1 ${asset}.`}</p>
             </div>
           </div>
 
@@ -764,11 +793,30 @@ export default function OnOffRampPage() {
                   ? balanceNgn === null ? 'Balance unavailable' : formatNgn(balanceNgn)
                   : tokenBalances[asset] === null ? 'Balance unavailable' : formatToken(tokenBalances[asset] || 0, asset)}
             </p>
+            {mode === 'buy' && (userVa?.account_number ? (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+                <span className="font-medium text-gray-700">{userVa.bank_name || 'Your ZeroSpend bank'}</span>
+                <span aria-hidden>·</span>
+                <span className="font-mono font-medium tracking-wide text-gray-900">{userVa.account_number}</span>
+                <button type="button" onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(userVa.account_number)
+                    setVaCopied(true)
+                    window.setTimeout(() => setVaCopied(false), 1600)
+                  } catch {
+                    setBalanceError('Could not copy the account number. Select and copy it manually.')
+                  }
+                }} className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold text-green-800 transition hover:bg-green-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700" aria-label={vaCopied ? 'Account number copied' : 'Copy virtual account number'}>
+                  {vaCopied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+                  {vaCopied ? 'Copied' : 'Copy account'}
+                </button>
+              </div>
+            ) : <p className="mt-2 text-xs text-gray-500">Set up your ZeroSpend account to get a Naira account number for funding.</p>)}
             {balanceError && <p className="mt-1 text-xs text-amber-800" role="status">{balanceError}</p>}
-            {mode === 'sell' && asset === 'USDT' && <p className="mt-1 text-xs text-gray-500">The 1% ZeroSpend fee is paid in USDC. Balance: {tokenBalances.USDC === null ? 'checking…' : formatToken(tokenBalances.USDC, 'USDC')}</p>}
+            {mode === 'sell' && <p className="mt-1 text-xs text-gray-500">The 1% fee and Kora gas cost (if your SOL is low) are combined in the same {asset} transfer to treasury.</p>}
             {mode === 'buy' && balanceNgn !== null && numericAmount > balanceNgn && numericAmount > 0 && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your Naira balance is too low. Add funds before you continue.</p>}
             {mode === 'sell' && tokenBalances[asset] !== null && numericAmount > (tokenBalances[asset] || 0) && numericAmount > 0 && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your {asset} balance is too low for this sale.</p>}
-            {mode === 'sell' && quote && tokenBalances.USDC !== null && tokenBalances.USDC < feeUsdc && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your USDC balance is too low to cover the fee.</p>}
+            {mode === 'sell' && quote && tokenBalances[asset] !== null && tokenBalances[asset]! < numericAmount + feeAmount && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your {asset} balance is too low to cover the sale and fee.</p>}
           </div>
 
           {mode === 'sell' && (
@@ -853,8 +901,9 @@ export default function OnOffRampPage() {
             <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-4" aria-live="polite">
               <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">{mode === 'buy' ? 'You pay' : 'You sell'}</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-950">{mode === 'buy' ? formatNgn(numericAmount) : <><span>{numericAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={17} /><span className="sr-only">{asset}</span></>}</span></div>
               <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">{mode === 'buy' ? 'Estimated stablecoin' : 'Estimated bank payout'}</span><span className="flex items-center gap-1.5 font-mono font-semibold tabular-nums text-gray-950">{mode === 'buy' ? <><span>{quote.receive.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={17} /><span className="sr-only">{asset}</span></> : formatNgn(quote.receive)}</span></div>
-              <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">ZeroSpend fee (1%)</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-800"><span>{feeUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol="USDC" size={16} /><span className="sr-only">USDC</span>{mode === 'buy' ? ' after delivery' : ''}</span></div>
-              {mode === 'sell' && <div className="flex justify-between gap-4 border-t border-gray-100 pt-2 text-sm"><span className="font-semibold text-gray-900">Total deducted</span><span className="flex items-center gap-1.5 text-right font-mono font-semibold tabular-nums text-gray-950">{asset === 'USDC' ? <><span>{sellTotalUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol="USDC" size={16} /><span className="sr-only">USDC</span></> : <><span>{numericAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol="USDT" size={16} /><span className="sr-only">USDT</span><span>+</span><span>{feeUsdc.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol="USDC" size={16} /><span className="sr-only">USDC fee</span></>}</span></div>}
+              <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">ZeroSpend fee (1%)</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-800"><span>{feeAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span>{mode === 'buy' ? ' after delivery' : ''}</span></div>
+              <p className="text-xs text-gray-500">If your SOL is low, Kora's network cost in {asset} is added to this fee transfer automatically. There is no separate Kora fee transfer.</p>
+              {mode === 'sell' && <div className="flex justify-between gap-4 border-t border-gray-100 pt-2 text-sm"><span className="font-semibold text-gray-900">Sale + 1% fee subtotal</span><span className="flex items-center gap-1.5 text-right font-mono font-semibold tabular-nums text-gray-950"><span>{sellTotal.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span></span></div>}
               <p className="border-t border-gray-100 pt-2 text-xs text-gray-500">Live estimate · rate {quote.rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} NGN per {asset}. Final amount can change slightly before settlement.</p>
               {quote.providerFee && <p className="text-xs text-gray-500">Provider fee: {formatToken(quote.providerFee, quote.providerFeeCurrency || 'NGN')}</p>}
             </div>
@@ -862,7 +911,7 @@ export default function OnOffRampPage() {
           {quoteLoading && <p className="text-xs text-gray-600" role="status">Getting a live rate…</p>}
           {quoteError && <p className="text-xs font-medium text-red-700" role="alert">{quoteError}</p>}
           {mode === 'sell' && numericAmount > 0 && !sellMeetsMinimum && <p className="text-xs font-medium text-red-700">The minimum sale is 1 {asset}.</p>}
-          {mode === 'buy' && numericAmount > 0 && numericAmount < MIN_NGN && <p className="text-xs font-medium text-red-700">The minimum buy is ₦1,500.</p>}
+          {mode === 'buy' && numericAmount > 0 && numericAmount < MIN_NGN && <p className="text-xs font-medium text-red-700">The minimum buy is ₦{MIN_NGN.toLocaleString()}.</p>}
 
           {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800" role="alert">{error}</p>}
           {notice && <p className="rounded-lg border border-green-200 bg-green-50 px-3.5 py-3 text-sm text-green-900" role="status">{notice}</p>}
@@ -895,13 +944,14 @@ export default function OnOffRampPage() {
             <div><dt className="text-xs text-gray-500">{activeOrder.mode === 'buy' ? 'Buying amount' : 'Bank payout estimate'}</dt><dd className="mt-1 font-medium text-gray-900">{activeOrder.mode === 'buy' ? formatNgn(activeOrder.amount) : formatNgn(activeOrder.receiveAmount)}</dd></div>
             {activeOrder.mode === 'buy' && activeOrder.depositAccount?.accountNumber && <div><dt className="text-xs text-gray-500">Payment account</dt><dd className="mt-1 text-gray-900">{activeOrder.depositAccount.bankName} · {activeOrder.depositAccount.accountNumber}</dd></div>}
             {activeOrder.mode === 'sell' && <div><dt className="text-xs text-gray-500">Payout account</dt><dd className="mt-1 text-gray-900">{activeOrder.accountNumber} · {activeOrder.bankName}</dd></div>}
+            {activeOrder.koraFeeAmount !== undefined && <div><dt className="text-xs text-gray-500">Combined {activeOrder.feeAsset} fees</dt><dd className="mt-1 font-medium text-gray-900">{formatToken(Math.round((activeOrder.feeAmount + activeOrder.koraFeeAmount) * 1e6) / 1e6, activeOrder.feeAsset)} · 1% ZeroSpend + Kora gas</dd></div>}
             <div><dt className="text-xs text-gray-500">Status</dt><dd className="mt-1 text-gray-900">{visibleTradeStatus}</dd></div>
           </dl>
           {activeOrder.mode === 'sell' && !activeOrder.paymentSent && <button type="button" className={`${buttonCls} mt-4 w-full sm:w-auto`} onClick={() => void retrySellSend()} disabled={busy}>Send {formatToken(activeOrder.amount, activeOrder.asset)}</button>}
           {activeOrder.mode === 'buy' && !activeOrder.paymentSent && activeOrder.depositAccount && <button type="button" className={`${buttonCls} mt-4 w-full sm:w-auto`} onClick={() => void retryBuyPayment()} disabled={busy || pin.length !== 4}>{busy ? 'Sending payment…' : 'Retry Naira payment'}</button>}
           {activeFeeDue && <div className="mt-4 flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm text-gray-900">{activeOrder.feePaymentPending
             ? <>Fee sent{activeOrder.feeSignature ? <> · <span className="font-mono">{activeOrder.feeSignature.slice(0, 8)}…</span></> : ''}. Confirming on Solana…</>
-            : <>Pay the {formatToken(activeOrder.feeUsdc, 'USDC')} ZeroSpend fee to finish.</>}</p>{!activeOrder.feePaymentPending && <button type="button" className={buttonCls} onClick={() => void payOnrampFee(activeOrder)} disabled={feeBusyRef === activeOrder.reference}>{feeBusyRef === activeOrder.reference ? 'Sending fee…' : 'Pay fee'}</button>}</div>}
+            : <>Pay the {formatToken(Math.round((activeOrder.feeAmount + (activeOrder.koraFeeAmount || 0)) * 1e6) / 1e6, activeOrder.feeAsset)} combined fee to finish. Kora gas is included automatically if your SOL is low.</>}</p>{!activeOrder.feePaymentPending && <button type="button" className={buttonCls} onClick={() => void payOnrampFee(activeOrder)} disabled={feeBusyRef === activeOrder.reference}>{feeBusyRef === activeOrder.reference ? 'Sending fee…' : 'Pay fee'}</button>}</div>}
         </section>
       )}
 
