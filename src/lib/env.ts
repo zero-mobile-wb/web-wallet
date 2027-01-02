@@ -8,7 +8,7 @@ export const env = {
   rpcFastUrl: (import.meta.env.VITE_RPCFAST_URL as string),
   zerospendUrl: import.meta.env.VITE_ZEROSPEND_URL as string,
 
-  // Kora gasless relayer (fee payer = treasury wallet; gas paid in USDC)
+  // Kora gasless relayer (Kora's fee-payer signer sponsors SOL; users pay in stablecoins)
   koraRpcUrl: (import.meta.env.VITE_KORA_RPC_URL as string) || 'https://kora-pay.onrender.com',
 
   // Circle CCTP (Iris attestation + fee API — public, no API key needed)

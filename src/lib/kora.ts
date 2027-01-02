@@ -5,7 +5,7 @@ import {
   getAssociatedTokenAddress,
 } from '@solana/spl-token'
 import { env } from './env'
-import { buildSplTransferInstructions, type SplTransfer } from './solanaTransfers'
+import { ATA_RENT_LAMPORTS, buildSplTransferInstructions, type SplTransfer } from './solanaTransfers'
 
 const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
 
@@ -30,7 +30,21 @@ async function koraRpc(method: string, params: Record<string, any>): Promise<any
         body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
       })
       if (res.status === 429) {
-        throw new Error('Kora is temporarily rate-limited while checking the transaction. Wait a few seconds, then try again. The transaction was not sent.')
+        // Read-only lookups and fee estimation are safe to retry after a brief
+        // backoff. Never automatically retry a submit call: it may already
+        // have reached the relayer even if the response was throttled.
+        if (method !== 'signAndSendTransaction' && attempt < 2) {
+          const retryAfter = Number(res.headers.get('retry-after'))
+          const delay = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 5000)
+            : 900 * (attempt + 1)
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          continue
+        }
+        if (method === 'signAndSendTransaction') {
+          throw new Error('Kora is busy and did not return a submission result. Check this trade’s status before trying again.')
+        }
+        throw new Error('Kora is temporarily busy checking the network fee. Wait a few seconds, then try again. No transaction was submitted.')
       }
       if (!res.ok) throw new Error(`Gasless relayer unavailable (${res.status})`)
       const text = await res.text()
@@ -39,19 +53,30 @@ async function koraRpc(method: string, params: Record<string, any>): Promise<any
       if (data?.error) {
         const message = String(data.error.message || `Gasless relayer error (${method})`)
         if (/too many requests|rate.?limit|429/i.test(message)) {
-          throw new Error('Kora is temporarily rate-limited while checking the transaction. Wait a few seconds, then try again. The transaction was not sent.')
+          if (method === 'signAndSendTransaction') {
+            throw new Error('Kora is busy and did not return a submission result. Check this trade’s status before trying again.')
+          }
+          if (attempt < 2) {
+            await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)))
+            continue
+          }
+          throw new Error('Kora is temporarily busy checking the network fee. Wait a few seconds, then try again. No transaction was submitted.')
         }
         if (/insufficient token payment|insufficient funds/i.test(message)) {
           throw new Error('Your USDC balance is too low to cover the trade and combined ZeroSpend/Kora fee.')
+        }
+        if (/fee payer cannot fund ata creation/i.test(message)) {
+          throw new Error('Kora could not create a required token account because its fee-payer signer is short on SOL. The Kora fee-payer wallet needs enough SOL for the account rent and network fee; your transaction was not sent.')
         }
         throw new Error(message)
       }
       return data?.result
     } catch (e) {
       lastErr = e
-      // Retrying a node-level rate-limit error immediately creates more RPC
-      // traffic and can turn one failed attempt into several failed attempts.
-      if (e instanceof Error && /temporarily rate-limited|Kora network fee/i.test(e.message)) throw e
+      // Never retry a submission RPC error. Even a validation failure should
+      // be returned as-is; retrying identical signed bytes can duplicate work
+      // and hides the original failure in the server logs.
+      if (method === 'signAndSendTransaction') throw e
       if (attempt < 2) await new Promise((r) => setTimeout(r, 700 * (attempt + 1)))
     }
   }
@@ -80,6 +105,7 @@ export async function sendGaslessTransfers(opts: {
   const feePayerAddress: string | undefined = payerResult?.signer_address
   if (!feePayerAddress) throw new Error('Gasless relayer did not return a fee payer')
   const feePayer = new PublicKey(feePayerAddress)
+  const payerBalance = await connection.getBalance(feePayer, 'confirmed').catch(() => null)
   const fallbackPaymentAddress = payerResult?.payment_address || feePayerAddress
   const paymentTokenMint = opts.koraFeeMint || env.solanaUsdcMint
   const allowedPaymentTokens: string[] = configResult?.validation_config?.allowed_spl_paid_tokens || []
@@ -93,6 +119,9 @@ export async function sendGaslessTransfers(opts: {
   const userInstructions: TransactionInstruction[] = await buildSplTransferInstructions(
     connection, owner, feePayer, transfers,
   )
+  const requiredAtaRent = userInstructions.filter((instruction) =>
+    instruction.programId.toBase58() === 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
+  ).length * ATA_RENT_LAMPORTS
 
   // Estimate the network fee in the same stablecoin as the treasury fee.
   const estimateTx = new Transaction({ feePayer, recentBlockhash: blockhash })
@@ -161,7 +190,21 @@ export async function sendGaslessTransfers(opts: {
   // Let Kora submit the transaction through its configured RPC. Sending the
   // Kora-signed bytes through the browser RPC caused a second preflight
   // simulation, which was especially prone to 429s on the public RPC.
-  const sendRes = await koraRpc('signAndSendTransaction', { transaction: signedBase64 })
+  let sendRes: any
+  try {
+    sendRes = await koraRpc('signAndSendTransaction', { transaction: signedBase64 })
+  } catch (error: any) {
+    if (/fee-payer signer is short on SOL/i.test(String(error?.message || ''))) {
+      if (payerBalance !== null && payerBalance >= requiredAtaRent + 5000) {
+        throw new Error(`Kora rejected ATA rent for signer ${feePayerAddress}, but the wallet RPC sees ${(payerBalance / 1e9).toFixed(6)} SOL and this transaction needs about ${(requiredAtaRent / 1e9).toFixed(6)} SOL in ATA rent. Kora’s upstream RPC or transaction validation is out of sync; no transfer was sent.`)
+      }
+      if (payerBalance !== null) {
+        throw new Error(`Kora signer ${feePayerAddress} has ${(payerBalance / 1e9).toFixed(6)} SOL on the wallet RPC, but this transaction needs about ${((requiredAtaRent + 5000) / 1e9).toFixed(6)} SOL for token-account rent and network fees. No transfer was sent.`)
+      }
+      throw new Error(`Kora could not fund token-account rent. Its active fee-payer signer is ${feePayerAddress}; this address needs enough SOL for the missing account rent and transaction fee. The transaction was not sent.`)
+    }
+    throw error
+  }
   const signature = sendRes?.signature || (typeof sendRes === 'string' ? sendRes : '')
   if (!signature) throw new Error('Gasless relayer did not return a transaction signature')
 

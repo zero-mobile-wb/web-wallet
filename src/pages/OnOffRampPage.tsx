@@ -103,6 +103,15 @@ function statusLabel(status: string) {
   return 'Waiting for payment'
 }
 
+function isFailedOrderStatus(status: string) {
+  return /fail|expire|cancel|reverse|reject/i.test(String(status || ''))
+}
+
+function hasUnpaidOnrampFee(order: ActiveOrder) {
+  return order.mode === 'buy' && order.feeAmount > 0 && order.treasuryStatus !== 'received' &&
+    (Boolean(order.deliveryDetected) || /success|complete|succeed|confirm|paid/i.test(order.status))
+}
+
 function tokenMint(asset: Asset) {
   return asset === 'USDC' ? env.solanaUsdcMint : USDT_MINT
 }
@@ -150,6 +159,18 @@ export default function OnOffRampPage() {
   const [activeOrder, setActiveOrder] = useState<ActiveOrder | null>(null)
   const [storageWallet, setStorageWallet] = useState('')
   const [feeBusyRef, setFeeBusyRef] = useState('')
+  const [cooldownUntil, setCooldownUntil] = useState(0)
+  const [cooldownNow, setCooldownNow] = useState(Date.now())
+
+  useEffect(() => {
+    if (!walletAddress) return
+    const key = `zs:ramp:cooldown:${walletAddress}`
+    const savedUntil = Number(localStorage.getItem(key) || 0)
+    if (savedUntil > Date.now()) setCooldownUntil(savedUntil)
+    else localStorage.removeItem(key)
+    const timer = window.setInterval(() => setCooldownNow(Date.now()), 250)
+    return () => window.clearInterval(timer)
+  }, [walletAddress])
 
   const numericAmount = Number(amount)
   const feeAmount = quote ? Math.round((mode === 'buy' ? quote.receive : numericAmount) * FEE_RATE * 1e6) / 1e6 : 0
@@ -217,6 +238,8 @@ export default function OnOffRampPage() {
           if (status?.treasuryStatus === 'received') {
             savedOrder = null
             if (!cancelled) setNotice('Trade complete. Your fee has been confirmed.')
+          } else if (isFailedOrderStatus(status?.status) && !(savedOrder.mode === 'buy' && savedOrder.deliveryDetected && Number(savedOrder.feeAmount) > 0)) {
+            savedOrder = null
           } else {
             savedOrder = {
               ...savedOrder,
@@ -235,9 +258,10 @@ export default function OnOffRampPage() {
       if (!savedOrder && token) {
         try {
           const rows = await zerospendApi.transactions(token, 30)
-          const latestOrder = rows.find((item: any) => item.kind === 'onramp' && item.details?.receivingAddress === walletAddress) as any
-          const row = latestOrder && latestOrder.details?.treasuryStatus !== 'received' &&
-            !/fail|expire|cancel/i.test(String(latestOrder.status || '')) ? latestOrder : null
+          const row = rows.find((item: any) => item.kind === 'onramp' && item.details?.receivingAddress === walletAddress &&
+            item.details?.treasuryStatus !== 'received' &&
+            Number(item.details?.feeAmount ?? item.details?.feeUsdc ?? 0) > 0 &&
+            (/success|complete|succeed|confirm|paid/i.test(String(item.status || '')) || Boolean(item.details?.onchainDelivery?.signature))) as any
           if (row) {
             const details = row.details || {}
             savedOrder = {
@@ -279,9 +303,13 @@ export default function OnOffRampPage() {
     const key = `zs:ramp:active:${walletAddress}`
     try {
       if (activeOrder?.reference) {
-        // Keep only public trade data and masked customer bank details in local storage.
-        const resumable = { ...activeOrder, accountNumber: activeOrder.accountNumber?.startsWith('••') ? activeOrder.accountNumber : activeOrder.accountNumber ? `••${activeOrder.accountNumber.slice(-4)}` : undefined }
-        localStorage.setItem(key, JSON.stringify(resumable))
+        if (hasUnpaidOnrampFee(activeOrder)) {
+          // Only a delivered buy with an outstanding fee can resume after leaving the page.
+          const resumable = { ...activeOrder, accountNumber: undefined }
+          localStorage.setItem(key, JSON.stringify(resumable))
+        } else {
+          localStorage.removeItem(key)
+        }
       } else {
         localStorage.removeItem(key)
       }
@@ -411,6 +439,11 @@ export default function OnOffRampPage() {
           void refreshBalances()
           return
         }
+        if (isFailedOrderStatus(rawStatus) && !(activeOrder.mode === 'buy' && deliveryDetected && activeOrder.feeAmount > 0)) {
+          setActiveOrder((current) => current?.reference === activeOrder.reference ? null : current)
+          void refreshBalances()
+          return
+        }
         setActiveOrder((current) => current?.reference === activeOrder.reference ? {
           ...current,
           status: rawStatus,
@@ -506,6 +539,10 @@ export default function OnOffRampPage() {
     event.preventDefault()
     setError('')
     setNotice('')
+    if (cooldownUntil > Date.now()) {
+      setError(`Please wait ${Math.ceil((cooldownUntil - Date.now()) / 1000)} seconds before starting another buy or sell.`)
+      return
+    }
     if (!token || !isAuthenticated) return setError('Sign in to continue.')
     if (!walletAddress) return setError('Connect your Solana wallet to continue.')
     if (!quote) return setError('Wait for a live quote before continuing.')
@@ -519,10 +556,11 @@ export default function OnOffRampPage() {
       if (numericAmount < 1) return setError(`The minimum sale is 1 ${asset}.`)
       const selectedBalance = tokenBalances[asset]
       if (selectedBalance === null) return setError('We could not check your token balance. Refresh balances and try again.')
-      if (selectedBalance < numericAmount + feeAmount) return setError(`You need ${formatToken(numericAmount + feeAmount, asset)} for the sale and 1% fee, plus any Kora gas amount if you have no SOL.`)
+      if (selectedBalance < numericAmount + feeAmount) return setError(`Your ${asset} balance is too low to complete this sale.`)
     }
 
     setBusy(true)
+    let createdOrderReference: string | undefined
     try {
       if (mode === 'buy') {
         const freshBalance = await zerospendApi.vaBalance(token)
@@ -568,6 +606,10 @@ export default function OnOffRampPage() {
           receivingAddress: walletAddress,
           startingTokenBalance,
         }
+        createdOrderReference = order.reference
+        const nextAllowedAt = Date.now() + 30_000
+        setCooldownUntil(nextAllowedAt)
+        if (walletAddress) localStorage.setItem(`zs:ramp:cooldown:${walletAddress}`, String(nextAllowedAt))
         setActiveOrder(order)
         await zerospendApi.vaWithdraw(token, twoFactorToken, {
           amount: numericAmount,
@@ -610,6 +652,10 @@ export default function OnOffRampPage() {
           paymentSent: false,
           receivingAddress: walletAddress,
         }
+        createdOrderReference = order.reference
+        const nextAllowedAt = Date.now() + 30_000
+        setCooldownUntil(nextAllowedAt)
+        if (walletAddress) localStorage.setItem(`zs:ramp:cooldown:${walletAddress}`, String(nextAllowedAt))
         setActiveOrder(order)
         const selectedBalance = tokenBalances[asset] || 0
         if (selectedBalance < order.amount + order.feeAmount) {
@@ -620,6 +666,10 @@ export default function OnOffRampPage() {
         setPin('')
       }
     } catch (e: any) {
+      if (createdOrderReference) {
+        setActiveOrder((current) => current?.reference === createdOrderReference ? null : current)
+        if (walletAddress) localStorage.removeItem(`zs:ramp:active:${walletAddress}`)
+      }
       setError(e?.message || 'Could not complete this trade. Your details are still here; check your balance and try again.')
     } finally {
       setBusy(false)
@@ -654,8 +704,7 @@ export default function OnOffRampPage() {
       setActiveOrder((current) => current?.reference === order.reference
         ? { ...current, koraFeeAmount, feePaymentPending: true, feeSignature: signature }
         : current)
-      const totalFeeAmount = Math.round((order.feeAmount + (koraFeeAmount || 0)) * 1e6) / 1e6
-      setNotice(`${koraFeeAmount === undefined ? 'ZeroSpend fee' : 'Combined ZeroSpend and Kora fee'} sent (${formatToken(totalFeeAmount, order.feeAsset)}). Transaction ${signature.slice(0, 8)}…`)
+      setNotice('Finalizing your trade…')
     } catch (e: any) {
       setError(e?.message || 'Could not pay the fee. Check your balance and try again.')
     } finally {
@@ -668,7 +717,11 @@ export default function OnOffRampPage() {
     setBusy(true)
     setError('')
     try { await sendOfframpTokens(activeOrder) }
-    catch (e: any) { setError(e?.message || 'Could not send tokens. Check your balance and retry.') }
+    catch (e: any) {
+      setActiveOrder((current) => current?.reference === activeOrder.reference ? null : current)
+      if (walletAddress) localStorage.removeItem(`zs:ramp:active:${walletAddress}`)
+      setError(e?.message || 'Could not send tokens. The failed trade was cleared; create a new sell when ready.')
+    }
     finally { setBusy(false) }
   }
 
@@ -710,12 +763,13 @@ export default function OnOffRampPage() {
   const activeStatusText = activeOrder
     ? activeOrder.mode === 'buy'
       ? activeOrder.deliveryDetected
-        ? 'Stablecoin received. Pay the ZeroSpend fee below to finish.'
-        : activeOrder.paymentSent ? `Payment sent. Waiting for ${activeOrder.asset} to arrive.` : 'Order ready. Complete the payment from your Naira balance.'
-      : activeOrder.paymentSent ? 'Tokens sent. Waiting for the Naira payout.' : 'Order ready. Send tokens to start the payout.'
+        ? 'Stablecoin received.'
+        : activeOrder.paymentSent ? `Waiting for ${activeOrder.asset}.` : 'Complete your payment to continue.'
+      : activeOrder.paymentSent ? 'Waiting for your bank payout.' : 'Send stablecoin to continue.'
     : ''
 
-  const canSubmit = !busy && !quoteLoading && !!quote && pin.length === 4 &&
+  const cooldownSeconds = Math.max(0, Math.ceil((cooldownUntil - cooldownNow) / 1000))
+  const canSubmit = !busy && cooldownSeconds === 0 && !quoteLoading && !!quote && pin.length === 4 &&
     (mode === 'buy'
       ? numericAmount >= MIN_NGN && balanceNgn !== null && balanceNgn >= numericAmount
       : numericAmount > 0 && sellMeetsMinimum && !!selectedBank && !!accountName && sellBalancesEnough)
@@ -739,7 +793,7 @@ export default function OnOffRampPage() {
       <header className="mb-6">
         <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-green-800">Wallet</p>
         <h1 className="text-2xl font-bold tracking-tight text-gray-950 sm:text-3xl">Buy & sell stablecoins</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600">Buy USDC or USDT with your Naira balance, or sell stablecoins to your bank account. We’ll show the rate, fees, and status here.</p>
+        <p className="mt-1 text-sm text-gray-600">Buy with Naira or sell to your bank account.</p>
       </header>
 
       <section className="rounded-xl border border-gray-200 bg-white p-4 sm:p-6" aria-labelledby="trade-form-title">
@@ -752,8 +806,7 @@ export default function OnOffRampPage() {
           </button>
         </div>
 
-        <h2 id="trade-form-title" className="text-lg font-semibold text-gray-950">{mode === 'buy' ? 'Buy stablecoins' : 'Sell stablecoins'}</h2>
-        <p className="mt-1 text-sm text-gray-600">{mode === 'buy' ? 'Pay from your ZeroSpend Naira balance. Your stablecoin goes to your connected Solana wallet.' : 'Choose a bank account and send stablecoins from your connected Solana wallet.'}</p>
+        <h2 id="trade-form-title" className="text-lg font-semibold text-gray-950">{mode === 'buy' ? `Buy ${asset}` : `Sell ${asset}`}</h2>
 
         <form onSubmit={submitTrade} className="mt-5 space-y-4" aria-busy={busy}>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -813,7 +866,6 @@ export default function OnOffRampPage() {
               </div>
             ) : <p className="mt-2 text-xs text-gray-500">Set up your ZeroSpend account to get a Naira account number for funding.</p>)}
             {balanceError && <p className="mt-1 text-xs text-amber-800" role="status">{balanceError}</p>}
-            {mode === 'sell' && <p className="mt-1 text-xs text-gray-500">The 1% fee and Kora gas cost (if your SOL is low) are combined in the same {asset} transfer to treasury.</p>}
             {mode === 'buy' && balanceNgn !== null && numericAmount > balanceNgn && numericAmount > 0 && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your Naira balance is too low. Add funds before you continue.</p>}
             {mode === 'sell' && tokenBalances[asset] !== null && numericAmount > (tokenBalances[asset] || 0) && numericAmount > 0 && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your {asset} balance is too low for this sale.</p>}
             {mode === 'sell' && quote && tokenBalances[asset] !== null && tokenBalances[asset]! < numericAmount + feeAmount && <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-red-700"><AlertCircle size={14} className="mt-0.5 shrink-0" aria-hidden />Your {asset} balance is too low to cover the sale and fee.</p>}
@@ -894,18 +946,15 @@ export default function OnOffRampPage() {
               <input id="ramp-pin" type="password" inputMode="numeric" autoComplete="off" minLength={4} maxLength={4} value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))} className={`${inputCls} pr-11`} placeholder="4-digit PIN" disabled={busy} required />
               <ShieldCheck size={16} className="absolute right-3 top-3.5 text-gray-400" aria-hidden />
             </div>
-            <p className="text-xs text-gray-500">Your PIN authorizes this trade.</p>
           </div>
 
           {quote && (
             <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-4" aria-live="polite">
               <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">{mode === 'buy' ? 'You pay' : 'You sell'}</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-950">{mode === 'buy' ? formatNgn(numericAmount) : <><span>{numericAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={17} /><span className="sr-only">{asset}</span></>}</span></div>
               <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">{mode === 'buy' ? 'Estimated stablecoin' : 'Estimated bank payout'}</span><span className="flex items-center gap-1.5 font-mono font-semibold tabular-nums text-gray-950">{mode === 'buy' ? <><span>{quote.receive.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={17} /><span className="sr-only">{asset}</span></> : formatNgn(quote.receive)}</span></div>
-              <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">ZeroSpend fee (1%)</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-800"><span>{feeAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span>{mode === 'buy' ? ' after delivery' : ''}</span></div>
-              <p className="text-xs text-gray-500">If your SOL is low, Kora's network cost in {asset} is added to this fee transfer automatically. There is no separate Kora fee transfer.</p>
-              {mode === 'sell' && <div className="flex justify-between gap-4 border-t border-gray-100 pt-2 text-sm"><span className="font-semibold text-gray-900">Sale + 1% fee subtotal</span><span className="flex items-center gap-1.5 text-right font-mono font-semibold tabular-nums text-gray-950"><span>{sellTotal.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span></span></div>}
-              <p className="border-t border-gray-100 pt-2 text-xs text-gray-500">Live estimate · rate {quote.rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} NGN per {asset}. Final amount can change slightly before settlement.</p>
-              {quote.providerFee && <p className="text-xs text-gray-500">Provider fee: {formatToken(quote.providerFee, quote.providerFeeCurrency || 'NGN')}</p>}
+              <div className="flex justify-between gap-4 text-sm"><span className="text-gray-600">Fee</span><span className="flex items-center gap-1.5 font-mono font-medium tabular-nums text-gray-800"><span>{feeAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span></span></div>
+              {mode === 'sell' && <div className="flex justify-between gap-4 border-t border-gray-100 pt-2 text-sm"><span className="font-semibold text-gray-900">Total to send</span><span className="flex items-center gap-1.5 text-right font-mono font-semibold tabular-nums text-gray-950"><span>{sellTotal.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span><StablecoinLogo symbol={asset} size={16} /><span className="sr-only">{asset}</span></span></div>}
+              <div className="flex justify-between gap-4 border-t border-gray-100 pt-2 text-xs text-gray-500"><span>Rate</span><span>{quote.rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} NGN / {asset}</span></div>
             </div>
           )}
           {quoteLoading && <p className="text-xs text-gray-600" role="status">Getting a live rate…</p>}
@@ -916,7 +965,7 @@ export default function OnOffRampPage() {
           {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800" role="alert">{error}</p>}
           {notice && <p className="rounded-lg border border-green-200 bg-green-50 px-3.5 py-3 text-sm text-green-900" role="status">{notice}</p>}
           <button type="submit" className={`${buttonCls} w-full`} disabled={!canSubmit}>
-            {busy ? <><RefreshCw size={16} className="animate-spin" aria-hidden />{mode === 'buy' ? 'Starting buy…' : 'Starting sale…'}</> : mode === 'buy' ? `Buy ${asset}` : `Sell ${asset}`}
+            {busy ? <><RefreshCw size={16} className="animate-spin" aria-hidden />{mode === 'buy' ? 'Starting buy…' : 'Starting sale…'}</> : cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : mode === 'buy' ? `Buy ${asset}` : `Sell ${asset}`}
           </button>
           {!quote && !quoteLoading && <p className="text-center text-xs text-gray-500">Enter an amount to see your live quote before continuing.</p>}
         </form>
@@ -937,31 +986,29 @@ export default function OnOffRampPage() {
           <p className="mt-3 text-sm text-gray-700">{activeStatusText}</p>
           {!activeTrackingComplete && <p className="mt-3 flex items-start gap-2 rounded-xl border border-green-100 bg-white px-3.5 py-3 text-sm leading-5 text-gray-700" role="status">
             <Info size={16} className="mt-0.5 shrink-0 text-green-800" aria-hidden />
-            <span>Keep this page open until your trade is complete so we can keep checking its status. If you leave, return to Buy / Sell to resume tracking.</span>
+            <span>Keep this page open while we track your trade.</span>
           </p>}
           <dl className="mt-4 grid gap-3 border-t border-gray-100 pt-4 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-gray-500">Reference</dt><dd className="mt-1 break-all font-mono text-xs text-gray-900">{activeOrder.reference}</dd></div>
             <div><dt className="text-xs text-gray-500">{activeOrder.mode === 'buy' ? 'Buying amount' : 'Bank payout estimate'}</dt><dd className="mt-1 font-medium text-gray-900">{activeOrder.mode === 'buy' ? formatNgn(activeOrder.amount) : formatNgn(activeOrder.receiveAmount)}</dd></div>
             {activeOrder.mode === 'buy' && activeOrder.depositAccount?.accountNumber && <div><dt className="text-xs text-gray-500">Payment account</dt><dd className="mt-1 text-gray-900">{activeOrder.depositAccount.bankName} · {activeOrder.depositAccount.accountNumber}</dd></div>}
             {activeOrder.mode === 'sell' && <div><dt className="text-xs text-gray-500">Payout account</dt><dd className="mt-1 text-gray-900">{activeOrder.accountNumber} · {activeOrder.bankName}</dd></div>}
-            {activeOrder.koraFeeAmount !== undefined && <div><dt className="text-xs text-gray-500">Combined {activeOrder.feeAsset} fees</dt><dd className="mt-1 font-medium text-gray-900">{formatToken(Math.round((activeOrder.feeAmount + activeOrder.koraFeeAmount) * 1e6) / 1e6, activeOrder.feeAsset)} · 1% ZeroSpend + Kora gas</dd></div>}
-            <div><dt className="text-xs text-gray-500">Status</dt><dd className="mt-1 text-gray-900">{visibleTradeStatus}</dd></div>
           </dl>
           {activeOrder.mode === 'sell' && !activeOrder.paymentSent && <button type="button" className={`${buttonCls} mt-4 w-full sm:w-auto`} onClick={() => void retrySellSend()} disabled={busy}>Send {formatToken(activeOrder.amount, activeOrder.asset)}</button>}
           {activeOrder.mode === 'buy' && !activeOrder.paymentSent && activeOrder.depositAccount && <button type="button" className={`${buttonCls} mt-4 w-full sm:w-auto`} onClick={() => void retryBuyPayment()} disabled={busy || pin.length !== 4}>{busy ? 'Sending payment…' : 'Retry Naira payment'}</button>}
           {activeFeeDue && <div className="mt-4 flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm text-gray-900">{activeOrder.feePaymentPending
-            ? <>Fee sent{activeOrder.feeSignature ? <> · <span className="font-mono">{activeOrder.feeSignature.slice(0, 8)}…</span></> : ''}. Confirming on Solana…</>
-            : <>Pay the {formatToken(Math.round((activeOrder.feeAmount + (activeOrder.koraFeeAmount || 0)) * 1e6) / 1e6, activeOrder.feeAsset)} combined fee to finish. Kora gas is included automatically if your SOL is low.</>}</p>{!activeOrder.feePaymentPending && <button type="button" className={buttonCls} onClick={() => void payOnrampFee(activeOrder)} disabled={feeBusyRef === activeOrder.reference}>{feeBusyRef === activeOrder.reference ? 'Sending fee…' : 'Pay fee'}</button>}</div>}
+            ? <>Finalizing{activeOrder.feeSignature ? <> · <span className="font-mono">{activeOrder.feeSignature.slice(0, 8)}…</span></> : ''}…</>
+            : <>Ready to finalize.</>}</p>{!activeOrder.feePaymentPending && <button type="button" className={buttonCls} onClick={() => void payOnrampFee(activeOrder)} disabled={feeBusyRef === activeOrder.reference}>{feeBusyRef === activeOrder.reference ? 'Finalizing…' : 'Finalize'}</button>}</div>}
         </section>
       )}
 
       <section className="mt-6" aria-labelledby="trade-activity-heading">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <div><h2 id="trade-activity-heading" className="text-lg font-semibold text-gray-950">Track your trade</h2><p className="mt-1 text-sm text-gray-600">Only the trade you just opened appears here.</p></div>
+          <h2 id="trade-activity-heading" className="text-lg font-semibold text-gray-950">Track your trade</h2>
           <button type="button" onClick={() => void refreshAll()} disabled={balanceLoading || !activeOrder} className={secondaryButtonCls}><RefreshCw size={14} className={balanceLoading ? 'animate-spin' : ''} aria-hidden />Refresh</button>
         </div>
         {!activeOrder ? (
-          <div className="rounded-xl border border-gray-200 bg-white px-4 py-8 text-center"><Clock3 size={22} className="mx-auto text-gray-400" aria-hidden /><p className="mt-2 text-sm font-semibold text-gray-900">No open trade</p><p className="mt-1 text-sm text-gray-600">After you buy or sell, we’ll track that trade here.</p></div>
+          <div className="rounded-xl border border-gray-200 bg-white px-4 py-8 text-center"><Clock3 size={22} className="mx-auto text-gray-400" aria-hidden /><p className="mt-2 text-sm font-semibold text-gray-900">No open trade</p></div>
         ) : (
           <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700" role="status">Tracking {activeOrder.mode === 'buy' ? 'your buy' : 'your sell'} · <span className="font-mono text-gray-950">{activeOrder.reference}</span></p>
         )}

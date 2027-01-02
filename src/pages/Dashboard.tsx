@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { usePrivy } from '@privy-io/react-auth'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ArrowDownToLine, ArrowLeftRight, CreditCard, FileText, Send, Wallet } from 'lucide-react'
 import { mapPrivyUser, isSolanaAddress } from '../lib/privy.tsx'
 import { useLayout } from '../lib/layout'
 import { useAuth } from '../contexts/AuthContext'
@@ -59,7 +59,6 @@ export default function Dashboard() {
     const load = async (showPageLoader = false) => {
       if (!showPageLoader && refreshInProgress) return
       let skeletonTimeout: number | undefined
-      let fullScreenTimeout: number | undefined
       if (!showPageLoader) {
         refreshInProgress = true
         setRefreshing(true)
@@ -74,15 +73,6 @@ export default function Dashboard() {
           setLoading(true)
           setRefreshing(true)
           setError(null)
-          // Keep the branded full-screen loader brief. Slow RPC/provider calls
-          // continue in the background while the dashboard and its skeletons
-          // become available.
-          fullScreenTimeout = window.setTimeout(() => {
-            if (mounted) setLoading(false)
-          }, 1500)
-          skeletonTimeout = window.setTimeout(() => {
-            if (mounted) setRefreshing(false)
-          }, 4000)
         }
         const hasSession = Boolean(token && isAuthenticated)
 
@@ -187,7 +177,6 @@ export default function Dashboard() {
         if (mounted && showPageLoader) setError(e?.message || 'Failed to load wallet data')
       } finally {
         if (skeletonTimeout !== undefined) window.clearTimeout(skeletonTimeout)
-        if (fullScreenTimeout !== undefined) window.clearTimeout(fullScreenTimeout)
         refreshInProgress = false
         if (mounted) {
           if (showPageLoader) {
@@ -358,6 +347,30 @@ export default function Dashboard() {
             <NairaBalanceCard balance={`₦${ngnBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} accountNumber={vaAccountNumber} refreshing={refreshing} />
           </div>
         </div>
+
+        <section className="mb-6 rounded-2xl border border-gray-200 bg-white p-3.5 shadow-sm lg:hidden" aria-label="Quick actions">
+          <p className="mb-3 px-1 text-sm font-semibold text-gray-900">Quick actions</p>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { label: 'Send token', icon: Send, to: '/wallet?action=send-token' },
+              { label: 'Buy', icon: ArrowDownToLine, to: '/ramp?mode=buy' },
+              { label: 'Sell', icon: ArrowLeftRight, to: '/ramp?mode=sell' },
+              { label: 'Send Naira', icon: CreditCard, to: '/wallet?action=send-naira' },
+              { label: 'Receive USDC', icon: Wallet, to: '/receive' },
+              { label: 'Bills', icon: FileText, to: '/bills' },
+            ].map(({ label, icon: Icon, to }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => navigate(to)}
+                className="flex min-h-[68px] flex-col items-center justify-center gap-1.5 rounded-xl border border-gray-100 bg-white px-1.5 py-2 text-center text-[11px] font-medium text-gray-700 transition hover:border-green-200 hover:bg-green-50 hover:text-green-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700"
+              >
+                <Icon size={17} strokeWidth={1.9} className="text-green-800" aria-hidden />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
 
         <div className="space-y-6">
           <ActivityChart data={chartData} />
